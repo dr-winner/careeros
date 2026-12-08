@@ -15,3 +15,19 @@
 4. Do not promote before the signed-in smoke passes. Independently verify both a failed and successful onboarding save with synthetic input. Re-check the production domain maps to the expected release after promotion.
 
 Do not use real charges, carry production state into preview, or enable 1:1 video broadly until a separate two-device pilot passes.
+
+## Video pilot
+
+Leave `NEXT_PUBLIC_CAREEROS_VIDEO_PILOT` unset in production. On a dedicated
+preview, set it to `1` and redeploy with test services. Confirm text interview
+practice and the Question Bank still work without camera access. For video:
+
+- Create a room as a test host and join as a guest on a second device on another
+  network (for example Wi-Fi and mobile data). Confirm both people can hear and
+  see each other without screen sharing or recording.
+- Repeat on iOS Safari and Android Chrome. Try declining camera access, toggling
+  the microphone, leaving, and reconnecting. Confirm tracks stop on leave.
+- Try a restricted network. The current implementation uses discovery servers
+  only: if the peers cannot connect directly, validate a TURN relay before any
+  wider rollout.
+- Do not include real candidates or personal information in the pilot.

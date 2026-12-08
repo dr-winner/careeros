@@ -7,6 +7,7 @@ import { usePostHog } from "posthog-js/react";
 import PaywallModal from "@/components/paywall-modal";
 import { AiOutageNotice, useAiStatus } from "@/components/ai-status";
 import LiveAiInterview from "@/components/live-ai-interview";
+import { isInterviewVideoPilotEnabled } from "@/lib/interview-video-pilot";
 import { acquireInterviewMedia, mediaErrorMessage, stopInterviewMedia, type InterviewMedia } from "@/lib/interview-media";
 
 const ALL_QUESTIONS = [...INTERVIEW_QUESTIONS, ...ROLE_SPECIFIC_QUESTIONS];
@@ -36,6 +37,7 @@ interface PastSession {
 
 export default function InterviewPrepPage() {
   const posthog = usePostHog();
+  const videoPilot = isInterviewVideoPilotEnabled();
   const aiStatus = useAiStatus();
   const [activeTab, setActiveTab] = useState<"bank" | "mock" | "live">("bank");
   const [category, setCategory] = useState("all");
@@ -354,7 +356,7 @@ export default function InterviewPrepPage() {
       <div className="animate-fade-up flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold gradient-text">Interview Mastery</h1>
-          <p className="mono text-xs text-zinc-500 mt-0.5">Live AI interviews and 1:1 rooms</p>
+          <p className="mono text-xs text-zinc-500 mt-0.5">{videoPilot ? "Live AI interviews and 1:1 rooms (pilot)" : "Interview question bank and AI practice"}</p>
         </div>
 
         {/* Tab pills */}
@@ -371,14 +373,14 @@ export default function InterviewPrepPage() {
           >
             AI Interview
           </button>
-          <button
+          {videoPilot && <button
             onClick={() => setActiveTab("live")}
             className={`tab-pill flex items-center gap-1.5 ${activeTab === "live" ? "tab-pill-active" : ""}`}
             style={activeTab === "live" ? { background: "rgba(34,197,94,0.2)", color: "#86efac", borderColor: "rgba(34,197,94,0.3)" } : undefined}
           >
             <span className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${activeTab === "live" ? "bg-green-400" : "bg-green-500"}`} />
             Live Room
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -519,9 +521,9 @@ export default function InterviewPrepPage() {
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
                   </svg>
                 </div>
-                <h2 className="text-xl font-bold text-white mb-2">Live AI interview</h2>
+                <h2 className="text-xl font-bold text-white mb-2">{videoPilot ? "Live AI interview" : "AI interview practice"}</h2>
                 <p className="text-sm text-zinc-400 mb-2 max-w-md mx-auto leading-relaxed">
-                  Your browser will ask for camera and microphone first. Then you&apos;re on a live call: questions spoken aloud, mic open when it&apos;s your turn.
+                  {videoPilot ? "Your browser will ask for camera and microphone access for the live pilot. You can also practice by typing." : "Practice role-specific questions by typing your answers. No camera or microphone required."}
                 </p>
                 <p className="mono text-[10px] text-zinc-600 mb-7">
                   Free plan: one session uses 1 of your monthly AI credits · unlimited on Premium
@@ -554,7 +556,7 @@ export default function InterviewPrepPage() {
                   </div>
                 </div>
 
-                <button
+                {videoPilot && <button
                   onClick={() => startInterview(true)}
                   disabled={isLoading || aiStatus.status === "degraded" || aiStatus.status === "unconfigured"}
                   className="agent-button-primary w-full py-3.5 text-sm font-bold press-scale disabled:opacity-50 disabled:cursor-not-allowed"
@@ -567,13 +569,15 @@ export default function InterviewPrepPage() {
                   ) : aiStatus.status === "degraded" || aiStatus.status === "unconfigured" ? (
                     "AI unavailable"
                   ) : "Start live interview"}
-                </button>
+                </button>}
                 <button
                   onClick={() => startInterview(false)}
                   disabled={isLoading || aiStatus.status === "degraded" || aiStatus.status === "unconfigured"}
-                  className="mt-3 w-full py-2.5 rounded-xl border border-white/[0.08] text-xs text-zinc-400 hover:text-white hover:border-white/20 disabled:opacity-50"
+                  className={videoPilot
+                    ? "mt-3 w-full py-2.5 rounded-xl border border-white/[0.08] text-xs text-zinc-400 hover:text-white hover:border-white/20 disabled:opacity-50"
+                    : "agent-button-primary w-full py-3.5 text-sm font-bold disabled:opacity-50"}
                 >
-                  Type a practice round instead
+                  {isLoading && !videoPilot ? "Starting practice…" : videoPilot ? "Type a practice round instead" : "Start text interview"}
                 </button>
               </div>
 
@@ -828,7 +832,7 @@ export default function InterviewPrepPage() {
       )}
 
       {/* Live Room */}
-      {activeTab === "live" && (
+      {videoPilot && activeTab === "live" && (
         <div className="animate-fade-up max-w-2xl mx-auto space-y-5">
           {!createdRoom ? (
             <div className="rounded-2xl border border-white/[0.08] bg-[#0d0d18] p-7">
