@@ -23,6 +23,7 @@ import {
   asPlainText,
   asFiniteNumber,
   decodeHtmlEntities,
+  normalizeJobDate,
 } from "@/lib/jobs-utils";
 import { checkRateLimit, getRateLimitHeaders, RATE_LIMITS } from "@/lib/ratelimit";
 
@@ -45,6 +46,7 @@ interface Job {
   description: string;
   requirements: string;
   postedAt: string;
+  expiresAt?: string;
   salaryMin?: number;
   salaryMax?: number;
   isSaved: boolean;
@@ -146,10 +148,8 @@ function formatJob(
   const location = asPlainText(extractLocation(raw), "Not specified");
   const appUrl = asPlainText(raw.url || raw.redirect_url, "#");
   const postedAt =
-    asPlainText(raw.created) ||
-    (raw.created_at
-      ? new Date(raw.created_at * 1000).toISOString()
-      : new Date().toISOString());
+    normalizeJobDate(raw.created) ||
+    normalizeJobDate(raw.created_at ? Number(raw.created_at) * 1000 : null);
 
   const description =
     (raw.description ? cleanDescription(asPlainText(raw.description)) : "") ||
@@ -401,7 +401,7 @@ async function fetchFromJooble(
         employmentType: asPlainText(job.type, "Full-time"),
         description: asPlainText(job.snippet).replace(/<[^>]*>/g, "").substring(0, 8000),
         requirements: "See job posting for details",
-        postedAt: job.updated ? new Date(job.updated).toISOString() : new Date().toISOString(),
+        postedAt: normalizeJobDate(job.updated),
         salaryMin: undefined,
         salaryMax: undefined,
         isSaved: savedJobIds.includes(`jooble-${job.id}`),
@@ -457,9 +457,7 @@ async function fetchFromRemoteOK(
         requirements: Array.isArray(job.tags)
           ? (job.tags as string[]).join(", ")
           : "See job posting for details",
-        postedAt: job.date
-          ? String(job.date)
-          : new Date().toISOString(),
+        postedAt: normalizeJobDate(job.date),
         salaryMin: typeof job.salary_min === "number" ? job.salary_min : undefined,
         salaryMax: typeof job.salary_max === "number" ? job.salary_max : undefined,
         isSaved: savedJobIds.includes(id),
@@ -525,7 +523,7 @@ async function fetchFromJobicy(
           employmentType: asPlainText(job.jobType, "Full-time"),
           description: descriptionHtml.replace(/<[^>]*>/g, "").substring(0, 8000),
           requirements: "See job posting for details",
-          postedAt: asPlainText(job.pubDate) || new Date().toISOString(),
+          postedAt: normalizeJobDate(asPlainText(job.pubDate)),
           salaryMin: asFiniteNumber(job.salaryMin ?? job.annualSalaryMin),
           salaryMax: asFiniteNumber(job.salaryMax ?? job.annualSalaryMax),
           isSaved: savedJobIds.includes(id),
@@ -591,7 +589,7 @@ async function fetchFromGreenhouse(savedJobIds: string[]): Promise<Job[]> {
           employmentType: "Full-time",
           description: cleanDescription(job.content || "").substring(0, 8000),
           requirements: job.departments?.[0]?.name || "See job posting for details",
-          postedAt: job.updated_at || new Date().toISOString(),
+          postedAt: normalizeJobDate(job.updated_at),
           isSaved: savedJobIds.includes(id),
           applicationUrl: job.absolute_url,
           source: "greenhouse",
@@ -650,7 +648,7 @@ async function fetchFromTheMuse(
         employmentType: "Full-time",
         description: cleanDescription(job.contents ?? "").substring(0, 8000),
         requirements: job.categories?.map((c) => c.name).join(", ") ?? "See job posting",
-        postedAt: job.publication_date ?? new Date().toISOString(),
+        postedAt: normalizeJobDate(job.publication_date),
         isSaved: savedJobIds.includes(id),
         applicationUrl: job.refs?.landing_page ?? "https://www.themuse.com/jobs",
         source: "themuse" as JobSourceName,
@@ -714,7 +712,7 @@ async function fetchFromAshby(savedJobIds: string[]): Promise<Job[]> {
             .replace(/<[^>]*>/g, "")
             .substring(0, 8000),
           requirements: job.teamName || "See job posting for details",
-          postedAt: job.publishedDate || new Date().toISOString(),
+          postedAt: normalizeJobDate(job.publishedDate),
           salaryMin: job.compensation?.minValue,
           salaryMax: job.compensation?.maxValue,
           isSaved: savedJobIds.includes(id),
@@ -770,7 +768,7 @@ async function fetchFromWorkable(query: string, savedJobIds: string[]): Promise<
           employmentType: asPlainText(job.type, "Full-time"),
           description: "",
           requirements: "See job posting for details",
-          postedAt: job.created || new Date().toISOString(),
+          postedAt: normalizeJobDate(job.created),
           isSaved: savedJobIds.includes(id),
           applicationUrl: job.url || "#",
           source: "workable",
@@ -823,7 +821,7 @@ async function fetchFromWorkable(query: string, savedJobIds: string[]): Promise<
             employmentType: asPlainText(job.type, "Full-time"),
             description: "",
             requirements: job.department || "See job posting for details",
-            postedAt: job.created_at || job.created || new Date().toISOString(),
+            postedAt: normalizeJobDate(job.created_at || job.created),
             isSaved: savedJobIds.includes(id),
             applicationUrl: job.application_url || job.url || "#",
             source: "workable",
@@ -891,7 +889,7 @@ async function fetchFromSmartRecruiters(savedJobIds: string[]): Promise<Job[]> {
           employmentType: asPlainText(job.typeOfEmployment?.label, "Full-time"),
           description: "",
           requirements: job.function?.label || job.department?.label || "See job posting for details",
-          postedAt: job.releasedDate || new Date().toISOString(),
+          postedAt: normalizeJobDate(job.releasedDate),
           isSaved: savedJobIds.includes(id),
           applicationUrl: job.ref || "#",
           source: "smartrecruiters",
@@ -986,7 +984,7 @@ async function fetchFromJobberman(savedJobIds: string[]): Promise<Job[]> {
         // full advert" instead of scoring a fabricated sentence.
         description: "",
         requirements: [item.item_category, item.item_category2].filter(Boolean).join(" / ") || "See job posting for details",
-        postedAt: new Date().toISOString(),
+        postedAt: "",
         isSaved: savedJobIds.includes(id),
         applicationUrl: matchingLink,
         source: "jobberman",
@@ -1072,7 +1070,7 @@ function getSingleJobResponse(savedJob: SavedJobRecord) {
       description:
         "Job details are limited for saved jobs. Please visit the original posting for the full job description.",
       requirements: "See original job posting for requirements.",
-      postedAt: savedJob.savedAt.toISOString(),
+      postedAt: "",
       isSaved: true,
       applicationUrl: savedJob.applicationUrl || "#",
       source: "saved",
@@ -1111,7 +1109,8 @@ async function fetchSearchResults(
       employmentType: dbJob.employmentType || "Full-time",
       description: dbJob.description || "",
       requirements: dbJob.jobSkills.map((s) => s.skillName).join(", ") || "See details",
-      postedAt: dbJob.postedAt?.toISOString() || new Date().toISOString(),
+      postedAt: dbJob.postedAt?.toISOString() || "",
+      expiresAt: dbJob.expiresAt?.toISOString(),
       isSaved: savedJobIds.includes(dbJob.id),
       applicationUrl: dbJob.applicationUrl || "#",
       source: "employer",
@@ -1266,7 +1265,7 @@ export async function GET(request: NextRequest) {
                 description: dbJob.description || "",
                 requirements: dbJob.requirementsText || "See job posting for details",
                 applicationUrl: dbJob.applicationUrl || "",
-                postedAt: (dbJob.postedAt || new Date()).toISOString(),
+                postedAt: dbJob.postedAt?.toISOString() || "",
                 source: dbJob.externalSource || "saved",
                 isSaved: false,
               },
