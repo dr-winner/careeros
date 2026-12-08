@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Resend } from "resend";
+import { createPaymentReceipt } from "@/lib/subscription";
 import { prisma } from "@/lib/db";
 import { isValidCronSecret } from "@/lib/validation";
 import { readEnv, getEmailFrom } from "@/lib/env";
@@ -21,9 +22,9 @@ const AMOUNTS: Record<string, string> = {
 
 async function createRenewalLink(userId: string, email: string, billingCycle: string): Promise<string | null> {
   try {
-    const planCode = billingCycle === "annual" ? "a" : "m";
-    const externalref = `co-${userId}-${planCode}-${Date.now()}`;
-    const amount = AMOUNTS[billingCycle] ?? AMOUNTS.monthly;
+    const plan = billingCycle === "annual" ? "annual" : "monthly";
+    const amount = AMOUNTS[plan];
+    const externalref = await createPaymentReceipt(userId, plan, amount);
 
     const res = await fetch(`${MOOLRE_BASE}/embed/link`, {
       method: "POST",
@@ -168,10 +169,11 @@ export async function GET(request: NextRequest) {
 
   for (const user of lapsed) {
     try {
-      await prisma.user.update({
-        where: { id: user.id },
+      const changed = await prisma.user.updateMany({
+        where: { id: user.id, isPremium: true, subscriptionStatus: "active", currentPeriodEnd: { lt: now } },
         data: { isPremium: false, subscriptionStatus: "expired" },
       });
+      if (!changed.count) continue;
       results.expired++;
 
       if (resend && user.email) {
