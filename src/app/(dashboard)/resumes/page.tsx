@@ -33,6 +33,7 @@ const JOB_ROLES = [
 interface CV {
   id: string;
   originalName: string;
+  hasOriginalFile?: boolean;
   versionLabel: string | null;
   isPrimary: boolean;
   createdAt: string;
@@ -203,6 +204,9 @@ export default function CVsPage() {
         setCVs(newCVs);
         if (selectedCV?.id === id) setSelectedCV(newCVs[0] || null);
         toast.success("CV deleted");
+      } else {
+        const data = await response.json().catch(() => null);
+        toast.error(data?.error || "Failed to delete CV");
       }
     } catch { toast.error("Failed to delete CV"); } finally { setDeleting(null); }
   };
@@ -414,6 +418,15 @@ export default function CVsPage() {
                         <ScoreRing score={cvScore} size={168} label={cvScoreLabel(cvScore, roleGap)} warn={roleGap} />
                       </div>
                       <h2 className="text-base font-semibold text-white mt-2">{selectedCV.originalName}</h2>
+                      {selectedCV.hasOriginalFile && (
+                        <a
+                          href={`/api/user/resumes/${encodeURIComponent(selectedCV.id)}/download`}
+                          download
+                          className="mt-2 text-xs text-purple-300 underline underline-offset-2 hover:text-white"
+                        >
+                          Download original CV
+                        </a>
+                      )}
                       <p className="mono text-xs text-zinc-500 mt-0.5">
                         {formatDate(selectedCV.createdAt)} · Completeness
                         {profile?.desiredRole ? ` vs ${profile.desiredRole}` : ""}

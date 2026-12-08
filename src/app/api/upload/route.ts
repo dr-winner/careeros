@@ -1,15 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { after } from "next/server";
-import { mkdir, writeFile } from "fs/promises";
-import { existsSync } from "fs";
-import path from "path";
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { getDbUser } from "@/lib/auth";
 import { z } from "zod";
-import { uploadToStorage } from "@/lib/storage";
+import { deleteResumeFile, uploadResumeFile } from "@/lib/storage";
 import { checkRateLimit, getRateLimitHeaders, RATE_LIMITS } from "@/lib/ratelimit";
 import { generateWithFallback } from "@/lib/ai";
-import { hasAiProviderConfigured, hasVercelBlobConfigured } from "@/lib/env";
+import { hasAiProviderConfigured } from "@/lib/env";
 import { canonicalizeSkill, extractSkills } from "@/lib/skills";
 
 // AI skill extraction (5-15s) must not block the upload response, or a
@@ -46,10 +44,6 @@ type ParsedResumeData = {
   email: string | null;
   phone: string | null;
 };
-
-function sanitizeFilenamePart(value: string): string {
-  return value.replace(/[^a-zA-Z0-9._-]/g, "-");
-}
 
 function getSafeExtension(file: File): string {
   const fromName = file.name.split(".").pop()?.toLowerCase();
@@ -305,7 +299,6 @@ export async function POST(request: NextRequest) {
         { status: 401 }
       );
     }
-    console.log(`[POST /api/upload] Authorized user: ${user.id}`);
 
     // JSON branch: pasted CV text (no file). Most mobile users don't have
     // a CV file on their phone — pasting from a doc or LinkedIn removes
@@ -454,38 +447,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const ext = getSafeExtension(file);
-    const baseName = sanitizeFilenamePart(
-      path.basename(file.name, path.extname(file.name)) || "resume",
-    );
-    const filename = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}-${baseName}.${ext}`;
-    const uploadDir = path.join(process.cwd(), "uploads");
-
-    const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
-
-    let fileUrl: string;
-    const isVercel = !!process.env.VERCEL;
-
-    const uploadResult = await uploadToStorage("resumes", filename, buffer, file.type);
-
-    if (uploadResult) {
-      fileUrl = uploadResult.publicUrl;
-    } else if (isVercel) {
-      // On Vercel the filesystem is read-only — cloud storage is required
-      const hint = hasVercelBlobConfigured()
-        ? "Storage upload failed. Please try again in a few minutes."
-        : "File storage is not configured. Please contact support.";
-      return NextResponse.json({ error: hint }, { status: 503 });
-    } else {
-      // Local dev fallback: write to uploads/ directory
-      const filepath = path.join(uploadDir, filename);
-      if (!existsSync(uploadDir)) {
-        await mkdir(uploadDir, { recursive: true });
-      }
-      await writeFile(filepath, buffer);
-      fileUrl = `/uploads/${filename}`;
-    }
+    const filename = `${randomUUID()}.${getSafeExtension(file)}`;
+    const buffer = Buffer.from(await file.arrayBuffer());
 
     const existingResumes = await prisma.resume.count({
       where: { userId: user.id },
@@ -536,53 +499,59 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const resume = await prisma.resume.create({
-      data: {
-        userId: user.id,
-        filename,
-        originalName: file.name,
-        fileUrl,
-        parsedText,
-        versionLabel:
-          existingResumes === 0 ? "Primary" : `Version ${existingResumes + 1}`,
-        isPrimary: existingResumes === 0,
-      },
-    });
+    // Do not persist any bytes for invalid or duplicate uploads.
+    let fileUrl: string;
+    try {
+      fileUrl = await uploadResumeFile(filename, buffer, file.type);
+    } catch {
+      console.error("Private CV storage upload failed");
+      return NextResponse.json(
+        { error: "File storage is temporarily unavailable. Please try again or paste your CV instead." },
+        { status: 503 },
+      );
+    }
+
+    let resume;
+    try {
+      resume = await prisma.resume.create({
+        data: {
+          userId: user.id,
+          filename,
+          originalName: file.name,
+          fileUrl,
+          parsedText,
+          versionLabel: existingResumes === 0 ? "Primary" : `Version ${existingResumes + 1}`,
+          isPrimary: existingResumes === 0,
+          experiences: parsedData?.experience.length ? {
+            create: parsedData.experience.map(({ title, company }) => ({ title, company })),
+          } : undefined,
+          education: parsedData?.education.length ? {
+            create: parsedData.education.map(({ institution, degree }) => ({ institution, degree })),
+          } : undefined,
+          skills: parsedData?.skills.length ? {
+            createMany: {
+              data: parsedData.skills.map((skillName) => ({ skillName, source: "parsed" })),
+              skipDuplicates: true,
+            },
+          } : undefined,
+        },
+      });
+    } catch (error) {
+      // An interrupted DB connection can report an error after the write.
+      // Do not erase the file unless we confirm the row did not commit.
+      try {
+        const persisted = await prisma.resume.findFirst({
+          where: { userId: user.id, filename },
+          select: { id: true },
+        });
+        if (!persisted) await deleteResumeFile(fileUrl);
+      } catch {
+        console.error("CV upload compensation could not be completed");
+      }
+      throw error;
+    }
 
     if (parsedData) {
-      if (parsedData.experience.length > 0) {
-        await prisma.resumeExperience.createMany({
-          data: parsedData.experience.map((exp) => ({
-            resumeId: resume.id,
-            title: exp.title,
-            company: exp.company,
-          })),
-        });
-      }
-
-      if (parsedData.education.length > 0) {
-        await prisma.resumeEducation.createMany({
-          data: parsedData.education.map((edu) => ({
-            resumeId: resume.id,
-            institution: edu.institution,
-            degree: edu.degree,
-          })),
-        });
-      }
-
-      // Save fast regex skills synchronously so the resume is never
-      // skill-less, then enrich with AI extraction AFTER the response is
-      // sent — this keeps the upload fast and immune to LLM latency.
-      if (parsedData.skills.length > 0) {
-        await prisma.resumeSkill.createMany({
-          data: parsedData.skills.map((skill) => ({
-            resumeId: resume.id,
-            skillName: skill,
-            source: "parsed",
-          })),
-          skipDuplicates: true,
-        });
-      }
       if (parsedText && hasAiProviderConfigured()) {
         const rid = resume.id;
         const txt = parsedText;
@@ -608,13 +577,9 @@ export async function POST(request: NextRequest) {
         await prisma.user.update({
           where: { id: user.id },
           data: profileUpdates,
-        });
+        }).catch(() => console.error("CV profile enrichment failed"));
       }
     }
-
-    const updatedCounts = await prisma.resume.count({
-      where: { userId: user.id },
-    });
 
     return NextResponse.json({
       success: true,
@@ -626,18 +591,12 @@ export async function POST(request: NextRequest) {
       isPrimary: resume.isPrimary,
       parsed: parsedData,
       counts: {
-        resumes: updatedCounts,
+        resumes: existingResumes + 1,
       },
     });
-  } catch (error) {
-    // Surface the real failure so mobile upload issues are diagnosable
-    // instead of a blind "Upload failed". Message only — no stack/secrets.
-    const detail =
-      error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-    console.error("Upload error:", error);
-    return NextResponse.json(
-      { error: "Upload failed", detail: detail.slice(0, 300) },
-      { status: 500 },
-    );
+  } catch {
+    // Provider or ORM messages can contain CV data or storage details.
+    console.error("CV upload failed");
+    return NextResponse.json({ error: "Upload failed" }, { status: 500 });
   }
 }
