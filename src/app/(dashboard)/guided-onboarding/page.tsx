@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@clerk/nextjs";
+import { useUser } from "@clerk/nextjs";
 import { toast } from "sonner";
+import { rememberConfirmedOnboarding, saveOnboardingRequest } from "@/lib/onboarding-client";
 import { PROFILE_COUNTRIES, ROLE_TYPE_GROUPS, EXPERIENCE_LEVELS } from "@/lib/user-profile-options";
 
 const WORK_MODES = ["Remote", "Hybrid", "On-site", "Contract"];
@@ -24,7 +25,7 @@ interface PreferencesData {
 
 interface AlertsData {
   enabled: boolean;
-  frequency: string;
+  frequency: "daily" | "weekly";
   keywords: string;
   location: string;
 }
@@ -45,10 +46,19 @@ const STEP_ICONS = [
 const STEP_LABELS = ["Welcome", "Profile", "Upload CV", "Preferences", "Job Alerts"];
 
 export default function GuidedOnboarding() {
+  const { user } = useUser();
+  if (!user) return <p role="status" className="p-8 text-zinc-400">Loading setup…</p>;
+  return <OnboardingForm key={user.id} userId={user.id} refreshUser={() => user.reload()} />;
+}
+
+function OnboardingForm({ userId, refreshUser }: { userId: string; refreshUser: () => Promise<unknown> }) {
   const router = useRouter();
-  const { userId } = useAuth();
   const [currentStep, setCurrentStep] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [stepError, setStepError] = useState<string | null>(null);
+  const requestPending = useRef(false);
+  const uploadedFile = useRef<File | null>(null);
+  const prefsSkipped = useRef(false);
   const [file, setFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -66,109 +76,118 @@ export default function GuidedOnboarding() {
   });
 
   const [alerts, setAlerts] = useState<AlertsData>({
-    enabled: true,
+    enabled: false,
     frequency: "daily",
     keywords: "",
     location: "",
   });
 
-  const completeOnboarding = async () => {
-    await fetch("/api/user/onboarding", {
+  const runSave = async (save: () => Promise<void>) => {
+    if (requestPending.current) return;
+    requestPending.current = true;
+    setIsSubmitting(true);
+    setStepError(null);
+    try {
+      await save();
+    } catch (error) {
+      setStepError(error instanceof Error ? error.message : "Could not save. Please try again.");
+    } finally {
+      requestPending.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  const goToStep = (step: number) => {
+    setStepError(null);
+    setCurrentStep(step);
+  };
+
+  const completeOnboarding = async (skip: boolean) => {
+    await saveOnboardingRequest("/api/user/onboarding", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ preferences: { workModes: preferences.workModes, jobTypes: preferences.jobTypes, remoteOnly: preferences.remoteOnly } }),
-    });
-    localStorage.setItem("onboardingComplete", "true");
+      body: JSON.stringify(skip ? {} : {
+        preferences: prefsSkipped.current ? undefined : preferences,
+        alert: alerts.enabled ? {
+          keywords: alerts.keywords.trim(),
+          location: alerts.location.trim(),
+          frequency: alerts.frequency,
+        } : undefined,
+      }),
+    }, "Could not finish setup.");
+    rememberConfirmedOnboarding(userId);
+    // Refresh metadata for job preferences. A failed refresh does not undo the confirmed save.
+    void refreshUser().catch(() => {});
+    toast.success(skip ? "Setup skipped." : "You're all set!");
+    router.replace("/dashboard");
   };
 
-  const skipAll = async () => {
-    await completeOnboarding().catch(() => {});
-    router.push("/dashboard");
-  };
+  const skipAll = () => runSave(() => completeOnboarding(true));
 
   const handleNext = async () => {
-    if (currentStep === 0) { setCurrentStep(1); return; }
+    if (requestPending.current) return;
+    if (currentStep === 0) { goToStep(1); return; }
 
     if (currentStep === 1) {
-      if (!profile.headline.trim()) { toast.error("Please add a headline"); return; }
-      try {
-        await fetch("/api/user/profile", {
+      if (!profile.headline.trim()) { setStepError("Please add a headline, or skip this step."); return; }
+      await runSave(async () => {
+        await saveOnboardingRequest("/api/user/profile", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(profile),
-        });
-      } catch { /* non-blocking */ }
-      setCurrentStep(2);
+        }, "Could not save your profile.", "user");
+        goToStep(2);
+      });
       return;
     }
 
     if (currentStep === 2) {
-      if (file) {
-        // Raw binary (not multipart) — avoids the iOS FormData parse bug.
-        try {
-          await fetch("/api/upload", {
-            method: "POST",
-            headers: {
-              "Content-Type": file.type || "application/octet-stream",
-              "x-file-name": encodeURIComponent(file.name),
-              "x-file-type": file.type,
-            },
-            body: file,
-          });
-        } catch { /* non-blocking */ }
-      }
-      setCurrentStep(3);
+      if (!file || uploadedFile.current === file) { goToStep(3); return; }
+      await runSave(async () => {
+        // Raw binary (not multipart) avoids the iOS FormData parse bug.
+        await saveOnboardingRequest("/api/upload", {
+          method: "POST",
+          headers: {
+            "Content-Type": file.type || "application/octet-stream",
+            "x-file-name": encodeURIComponent(file.name),
+            "x-file-type": file.type,
+          },
+          body: file,
+        }, "Could not upload your CV.");
+        uploadedFile.current = file;
+        goToStep(3);
+      });
       return;
     }
 
-    if (currentStep === 3) { setCurrentStep(4); return; }
+    if (currentStep === 3) { prefsSkipped.current = false; goToStep(4); return; }
 
-    if (currentStep === 4) { await saveAndFinish(); }
-  };
-
-  const saveAndFinish = async () => {
-    if (!userId) return;
-    setIsSubmitting(true);
-    try {
-      if (alerts.enabled && alerts.keywords.trim()) {
-        await fetch("/api/searches", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: "My Job Alert",
-            searchQuery: alerts.keywords,
-            location: alerts.location,
-            alertEnabled: true,
-            alertFrequency: alerts.frequency,
-          }),
-        });
-      }
-      await completeOnboarding();
-      toast.success("You're all set!");
-      router.push("/dashboard");
-    } catch {
-      toast.error("Something went wrong. Please try again.");
-    } finally {
-      setIsSubmitting(false);
+    if (alerts.enabled && !alerts.keywords.trim()) {
+      setStepError("Enter search keywords or turn off job alerts.");
+      return;
     }
+    await runSave(() => completeOnboarding(false));
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
     if (f.size > 10 * 1024 * 1024) { toast.error("File too large. Max 10 MB."); return; }
+    setStepError(null);
     setFile(f);
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
+    if (requestPending.current) return;
     const f = e.dataTransfer.files?.[0];
     if (!f) return;
     if (!f.type.includes("pdf") && !f.name.match(/\.(docx?|pdf)$/i)) {
       toast.error("Please upload a PDF or Word document"); return;
     }
     if (f.size > 10 * 1024 * 1024) { toast.error("File too large. Max 10 MB."); return; }
+    setStepError(null);
     setFile(f);
   };
 
@@ -195,7 +214,7 @@ export default function GuidedOnboarding() {
             </div>
             <span className="text-base font-bold text-white">CareerOS</span>
           </div>
-          <button onClick={skipAll} className="mono text-xs text-zinc-500 hover:text-zinc-300 transition-colors">
+          <button onClick={skipAll} disabled={isSubmitting} className="mono text-xs text-zinc-500 hover:text-zinc-300 transition-colors">
             Skip setup
           </button>
         </div>
@@ -221,7 +240,7 @@ export default function GuidedOnboarding() {
         {/* Card */}
         <div className="rounded-2xl border border-white/[0.08] bg-[#0d0d18] overflow-hidden">
           <div className="h-px w-full bg-gradient-to-r from-transparent via-purple-500/40 to-transparent" />
-          <div className="p-8">
+          <fieldset disabled={isSubmitting} className="min-w-0 p-8">
 
             {/* Step 0: Welcome */}
             {currentStep === 0 && (
@@ -375,7 +394,7 @@ export default function GuidedOnboarding() {
                       </div>
                       <p className="text-sm font-medium text-white">{file.name}</p>
                       <p className="mono text-xs text-zinc-500">{(file.size / 1024 / 1024).toFixed(2)} MB</p>
-                      <button onClick={() => setFile(null)} className="mono text-xs text-red-400/60 hover:text-red-400 transition-colors">
+                      <button onClick={() => { setStepError(null); setFile(null); }} className="mono text-xs text-red-400/60 hover:text-red-400 transition-colors">
                         Remove
                       </button>
                     </div>
@@ -487,7 +506,9 @@ export default function GuidedOnboarding() {
                     <p className="mono text-xs text-zinc-500 mt-0.5">Email you when matching jobs are found</p>
                   </div>
                   <button
-                    onClick={() => setAlerts({ ...alerts, enabled: !alerts.enabled })}
+                    aria-label="Enable job alerts"
+                    aria-pressed={alerts.enabled}
+                    onClick={() => { setStepError(null); setAlerts({ ...alerts, enabled: !alerts.enabled }); }}
                     className={`relative h-6 w-11 rounded-full transition-colors ${alerts.enabled ? "bg-purple-500" : "bg-zinc-700"}`}
                   >
                     <div className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${alerts.enabled ? "translate-x-5" : ""}`} />
@@ -497,11 +518,13 @@ export default function GuidedOnboarding() {
                 {alerts.enabled && (
                   <div className="space-y-3 animate-fade-in">
                     <div>
-                      <label className="text-xs text-zinc-500 mb-1.5 block">Search keywords</label>
+                      <label htmlFor="onboarding-alert-keywords" className="text-xs text-zinc-500 mb-1.5 block">Search keywords</label>
                       <input
                         type="text"
+                        id="onboarding-alert-keywords"
+                        maxLength={200}
                         value={alerts.keywords}
-                        onChange={(e) => setAlerts({ ...alerts, keywords: e.target.value })}
+                        onChange={(e) => { setStepError(null); setAlerts({ ...alerts, keywords: e.target.value }); }}
                         placeholder="e.g. Software Engineer, React, Node.js"
                         className="agent-input w-full"
                       />
@@ -511,6 +534,7 @@ export default function GuidedOnboarding() {
                       <label className="text-xs text-zinc-500 mb-1.5 block">Location (optional)</label>
                       <input
                         type="text"
+                        maxLength={200}
                         value={alerts.location}
                         onChange={(e) => setAlerts({ ...alerts, location: e.target.value })}
                         placeholder="e.g. Lagos, Remote, South Africa"
@@ -521,7 +545,7 @@ export default function GuidedOnboarding() {
                       <label className="text-xs text-zinc-500 mb-1.5 block">Frequency</label>
                       <select
                         value={alerts.frequency}
-                        onChange={(e) => setAlerts({ ...alerts, frequency: e.target.value })}
+                        onChange={(e) => setAlerts({ ...alerts, frequency: e.target.value === "weekly" ? "weekly" : "daily" })}
                         className="agent-input w-full cursor-pointer"
                       >
                         <option value="daily" className="bg-[#0d0d18]">Daily digest</option>
@@ -532,12 +556,18 @@ export default function GuidedOnboarding() {
                 )}
               </div>
             )}
-          </div>
+          </fieldset>
+          {stepError && (
+            <p role="alert" className="mx-8 mb-4 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-sm text-amber-200">
+              {stepError}
+            </p>
+          )}
 
           {/* Footer nav */}
           <div className="flex items-center justify-between px-8 py-5 border-t border-white/[0.06] bg-[#131320]/40">
             <button
-              onClick={() => currentStep === 0 ? skipAll() : setCurrentStep(currentStep - 1)}
+              disabled={isSubmitting}
+              onClick={() => currentStep === 0 ? skipAll() : goToStep(currentStep - 1)}
               className="mono text-xs text-zinc-500 hover:text-zinc-300 transition-colors"
             >
               {currentStep === 0 ? "Skip setup" : "Back"}
@@ -546,7 +576,11 @@ export default function GuidedOnboarding() {
             <div className="flex items-center gap-3">
               {currentStep > 0 && currentStep < STEP_LABELS.length - 1 && (
                 <button
-                  onClick={() => setCurrentStep(currentStep + 1)}
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    if (currentStep === 3) prefsSkipped.current = true;
+                    goToStep(currentStep + 1);
+                  }}
                   className="mono text-xs text-zinc-500 hover:text-zinc-300 transition-colors"
                 >
                   Skip this step

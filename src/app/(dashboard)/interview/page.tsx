@@ -722,7 +722,7 @@ export default function InterviewPrepPage() {
                       disabled={isLoading}
                     />
                     <button
-                      onClick={handleSendMessage}
+                      onClick={() => void handleSendMessage()}
                       disabled={isLoading || !userInput.trim()}
                       className="p-2.5 rounded-xl bg-purple-600 text-white hover:bg-purple-500 disabled:opacity-50 transition-colors press-scale"
                     >
