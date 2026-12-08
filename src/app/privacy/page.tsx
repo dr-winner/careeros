@@ -42,7 +42,7 @@ export default function PrivacyPage() {
 
         <section>
           <h2 className="text-white font-semibold text-base mb-3">Cookies and local storage</h2>
-          <p>Clerk sets cookies to keep you signed in. PostHog sets a first-party cookie to recognise repeat visits. If you arrive through a referral link we store a short-lived cookie so the person who referred you gets credit when you sign up. We use browser local storage to remember onboarding progress and a job-fit preview you ran before signing up. We do not use advertising cookies.</p>
+          <p>Clerk sets cookies to keep you signed in. PostHog sets a first-party cookie to recognise repeat visits. If you arrive through a referral link we store a short-lived cookie so the person who referred you gets credit when you sign up. The browser can remember onboarding progress in local storage. When you run a public fit check, the same tab can keep the score and a requirement count for up to 30 minutes. The job advert and CV text are not included in that saved summary. We do not use advertising cookies.</p>
         </section>
 
         <section>
