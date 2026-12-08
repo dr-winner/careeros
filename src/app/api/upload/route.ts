@@ -414,6 +414,14 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // Until private originals are verified, stop hosted file uploads before storage.
+    if (process.env.VERCEL || process.env.NODE_ENV === "production") {
+      return NextResponse.json(
+        { error: "CV file uploads are temporarily paused. Paste your CV text instead." },
+        { status: 503 },
+      );
+    }
+
     // Raw binary upload: the client sends the file as the request body
     // (not multipart FormData) with metadata in headers. This sidesteps
     // undici's multipart parser, which throws "Failed to parse body as
