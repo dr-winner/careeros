@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { toast } from "sonner";
+import { jobAlertHref, jobsListHref } from "@/lib/jobs-utils";
 
 interface SavedJob {
   id: string;
@@ -290,22 +291,14 @@ export default function SavedPage() {
                           href={`/jobs/${job.externalJobId}`}
                           className="agent-button text-xs px-3 py-1.5 press-scale"
                         >
-                          View Details
+                          View job
                         </Link>
-                        {job.applicationUrl && (
-                          <a
-                            href={
-                              job.applicationUrl.startsWith("http://") || job.applicationUrl.startsWith("https://") || job.applicationUrl.startsWith("mailto:")
-                                ? job.applicationUrl
-                                : `https://${job.applicationUrl}`
-                            }
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="agent-button-primary text-xs px-3 py-1.5 press-scale"
-                          >
-                            Apply
-                          </a>
-                        )}
+                        <Link
+                          href={jobAlertHref(job)}
+                          className="agent-button text-xs px-3 py-1.5 press-scale"
+                        >
+                          Alert for similar
+                        </Link>
                         <button
                           onClick={() => removeSavedJob(job.externalJobId)}
                           disabled={deleting === job.externalJobId}
@@ -463,7 +456,7 @@ export default function SavedPage() {
                             />
                             <div className="peer h-5 w-9 rounded-full bg-zinc-800 after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:border after:border-zinc-600 after:bg-zinc-500 after:transition-all peer-checked:bg-purple-600 peer-checked:after:translate-x-full peer-checked:after:border-white" />
                           </label>
-                          <Link href={`/jobs?search=${encodeURIComponent(search.searchQuery)}`} className="agent-button text-xs px-2 py-1.5">
+                          <Link href={jobsListHref({ search: search.searchQuery, location: search.location, workMode: search.workMode, seniority: search.seniority })} className="agent-button text-xs px-2 py-1.5">
                             Search
                           </Link>
                           <button

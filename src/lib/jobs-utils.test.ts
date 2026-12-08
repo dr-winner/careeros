@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   dedupeJobsByTitleAndCompany,
   detectSeniority,
@@ -11,6 +11,10 @@ import {
   quickMatchScore,
   roleRelevanceBoost,
   jobsListHref,
+  jobAlertHref,
+  jobApplicationHref,
+  jobMatchesAlertScope,
+  normalizeJobDate,
   asPlainText,
   asFiniteNumber,
   decodeHtmlEntities,
@@ -839,5 +843,80 @@ describe("emptyBrowseRoleHint", () => {
     });
     expect(hint.line).toBe("");
     expect(hint.showNoOverlapCta).toBe(false);
+  });
+});
+
+describe("job discovery and alert handoff", () => {
+  const ghana: FilterableJob = {
+    title: "Cloud Security Engineer",
+    companyName: "Acme",
+    location: "Accra, Ghana",
+    country: "GH",
+    workMode: "On-site",
+    seniorityLevel: "Mid-Level",
+  };
+  const remote = (location: string): FilterableJob => ({
+    ...ghana, country: "GLOBAL", workMode: "Remote", location,
+  });
+
+  it("keeps genuinely worldwide roles but drops short codes and unmapped restricted locations", () => {
+    const aroundTheWorld = remote("Worldwide");
+    const restricted = [remote("US"), remote("US only"), remote("Remote (US)"), remote("Remote – EU"), remote("Tokyo")];
+    expect(filterJobs([ghana, aroundTheWorld, ...restricted], { country: "GH" })).toEqual([ghana, aroundTheWorld]);
+    expect(filterJobs(restricted, { country: "REMOTE" })).toEqual(restricted);
+  });
+
+  it("does not invent publication dates or advertise expired postings as fresh", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-08T12:00:00Z"));
+      const recent = { ...ghana, postedAt: "2026-12-07T15:00:00Z" };
+      const expired = { ...recent, expiresAt: "2026-12-08T11:00:00Z" };
+      const future = { ...recent, postedAt: "2026-12-09T12:00:00Z" };
+      const missing = { ...ghana, postedAt: "" };
+      const invalid = { ...ghana, postedAt: "unknown" };
+      const old = { ...recent, postedAt: "2026-12-05T12:00:00Z" };
+      expect(filterJobs([expired, future, missing, invalid, old, recent], { datePosted: "today" })).toEqual([recent]);
+      expect(filterJobs([expired, missing], {})).toEqual([missing]);
+      expect(normalizeJobDate(null)).toBe("");
+      expect(normalizeJobDate("invalid")).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("orders local feed entries by reported freshness and prefers a fresh or saved duplicate", () => {
+    const first = { ...ghana, postedAt: "2026-11-20T11:00:00Z" };
+    const latest = { ...ghana, postedAt: "2026-12-07T11:00:00Z" };
+    const localOther = { ...latest, title: "Platform Engineer" };
+    expect(interleaveHomeAndRemote([first, localOther], "GH")).toEqual([localOther, first]);
+    expect(dedupeJobsByTitleAndCompany([first, latest])).toEqual([latest]);
+    const saved = { ...first, isSaved: true };
+    const differentMarket = { ...latest, country: "NG", location: "Lagos, Nigeria" };
+    expect(dedupeJobsByTitleAndCompany([saved, latest, differentMarket])).toEqual([saved, differentMarket]);
+  });
+
+  it("preserves the alert's search scope and does not match restricted remote jobs", () => {
+    expect(jobMatchesAlertScope(remote("Remote (US)"), { location: "Ghana", workMode: "Remote" })).toBe(false);
+    expect(jobMatchesAlertScope(remote("Worldwide"), { location: "GH", workMode: "Remote", seniority: "Mid-Level" })).toBe(true);
+    expect(jobMatchesAlertScope(ghana, { location: "Accra, Ghana", workMode: "On-site" })).toBe(true);
+    expect(jobMatchesAlertScope(ghana, { location: "Kumasi, Ghana", workMode: "On-site" })).toBe(false);
+    expect(jobMatchesAlertScope(ghana, { location: "Ghana", seniority: "Senior" })).toBe(false);
+    const alert = new URL(jobAlertHref(ghana), "https://careeros.test");
+    expect(alert.pathname).toBe("/alerts");
+    expect(Object.fromEntries(alert.searchParams)).toEqual({
+      role: "Cloud Security Engineer", location: "Accra, Ghana", workMode: "On-site",
+    });
+    const jobs = new URL(jobsListHref({ search: ghana.title, location: ghana.location, workMode: ghana.workMode, seniority: ghana.seniorityLevel }), "https://careeros.test");
+    expect(Object.fromEntries(jobs.searchParams)).toEqual({
+      search: ghana.title, country: "GH", location: ghana.location, workMode: ghana.workMode, seniority: ghana.seniorityLevel,
+    });
+  });
+
+  it("treats original application links separately from tracker actions", () => {
+    expect(jobApplicationHref("#")).toBeNull();
+    expect(jobApplicationHref(undefined)).toBeNull();
+    expect(jobApplicationHref("data:text/plain,test")).toBeNull();
+    expect(jobApplicationHref("https://employer.example/jobs/role")).toBe("https://employer.example/jobs/role");
   });
 });
