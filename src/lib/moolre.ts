@@ -45,6 +45,7 @@ async function moolrePost(path: string, headers: Record<string, string>, body: u
     method: "POST",
     headers,
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(12_000),
   });
   return (await res.json()) as MoolreResponse;
 }
@@ -109,7 +110,7 @@ export async function initiateTransfer(params: {
   externalref: string;
   reference?: string;
 }): Promise<{ initiated: boolean; settled: boolean; code: string }> {
-  const data = await moolrePost("/open/transact/transfer", keyHeaders(), {
+  const data = await moolrePost("/open/transact/transfer", { ...keyHeaders(), "Idempotency-Key": params.externalref }, {
     type: 1,
     channel: String(params.channel),
     currency: "GHS",
@@ -166,6 +167,8 @@ export async function getTransactionStatus(
     accountnumber: readEnv("MOOLRE_ACCOUNT_NUMBER"),
   });
   const payload = data.data as { txstatus?: number | string } | null;
+  if (!payload || !("externalref" in payload) || payload.externalref !== externalref ||
+      ("txtype" in payload && Number(payload.txtype) !== 2)) return { txstatus: null };
   const raw = payload?.txstatus;
   if (raw === undefined || raw === null) return { txstatus: null };
   const n = Number(raw);
@@ -206,14 +209,12 @@ function readAmount(payload: Record<string, unknown> | null): number | null {
  * both numeric and string status values, and a strict `!== 1` would
  * silently reject every real payment if the type flipped.
  *
- * When expectedAmount is given and Moolre reports an amount, an underpaid
- * transaction is rejected. A missing amount field is tolerated: the
- * externalref was minted by us for a fixed-price link/charge, so the
- * status check alone is already authoritative.
+ * Require a successful status, matching reference, and the amount
+ * recorded for the payment at checkout.
  */
 export async function verifyCollectionPayment(
   externalref: string,
-  expectedAmount: number | null,
+  expectedAmount: number,
 ): Promise<CollectionVerification> {
   let data: MoolreResponse;
   try {
@@ -233,7 +234,11 @@ export async function verifyCollectionPayment(
   const txstatus = rawStatus === undefined || rawStatus === null ? null : Number(rawStatus);
   const amount = readAmount(payload);
 
-  if (txstatus === null || Number.isNaN(txstatus)) {
+  if (txstatus === null || ![0, 1, 2].includes(txstatus) ||
+      (payload?.externalref !== undefined && payload.externalref !== externalref) ||
+      (payload?.currency !== undefined && payload.currency !== "GHS") ||
+      (payload?.txtype !== undefined && Number(payload.txtype) !== 1) ||
+      !Number.isFinite(expectedAmount) || expectedAmount <= 0) {
     console.error("Moolre status lookup returned no txstatus", { externalref, code: data?.code });
     return { ok: false, reason: "error", txstatus: null, amount };
   }
@@ -242,12 +247,12 @@ export async function verifyCollectionPayment(
   if (txstatus === 0) return { ok: false, reason: "pending", txstatus, amount };
   if (txstatus !== 1) return { ok: false, reason: "failed", txstatus, amount };
 
-  if (expectedAmount !== null && amount !== null && amount < expectedAmount) {
+  if (amount !== null && amount < expectedAmount) {
     console.error(`Moolre verify: underpaid ref=${externalref} paid=${amount} expected=${expectedAmount}`);
     return { ok: false, reason: "underpaid", txstatus, amount };
   }
-  if (expectedAmount !== null && amount === null) {
-    console.warn(`Moolre verify: no amount in status payload for ref=${externalref}; accepting on txstatus alone`);
+  if (amount === null || payload?.externalref !== externalref) {
+    return { ok: false, reason: "error", txstatus, amount };
   }
 
   return { ok: true, amount };

@@ -41,6 +41,7 @@ model User {
   interviewSessions InterviewSession[]
   interviewRooms    InterviewRoom[]
   withdrawals       Withdrawal[]
+  billingReceipts   BillingReceipt[]
 
   @@index([clerkId])
   @@index([email])
@@ -293,4 +294,15 @@ model WaitlistReferral {
   referralCode String  @unique
   referralCount Int     @default(0)
   createdAt   DateTime @default(now())
+}
+
+
+model BillingReceipt {
+  externalRef    String    @id
+  userId         String
+  billingCycle   String
+  expectedAmount Decimal   @db.Decimal(12, 2)
+  createdAt      DateTime  @default(now())
+  appliedAt      DateTime?
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
