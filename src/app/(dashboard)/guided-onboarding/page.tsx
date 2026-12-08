@@ -560,7 +560,7 @@ function OnboardingForm({ userId, refreshUser }: { userId: string; refreshUser: 
                   </>
                 ) : (
                   <>
-                    {currentStep === 2 && cvText.trim() && savedCvText.current !== cvText.trim() ? "Save CV and continue" : "Next"}
+                    {currentStep === 2 && cvText.trim() ? "Continue with this CV" : "Next"}
                     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
                     </svg>
