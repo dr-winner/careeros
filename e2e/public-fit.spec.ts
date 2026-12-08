@@ -34,7 +34,7 @@ test("the paste flow preserves both fields after a retryable error and presents 
   await page.getByRole("button", { name: /Next: Add your CV/ }).click();
   await expect(page.getByLabel("CV text")).toBeFocused();
   await page.getByLabel("CV text").fill(cvText);
-  const submit = page.getByRole("button", { name: /Score My Fit/ });
+  const submit = page.getByRole("button", { name: /score my fit/i });
   await submit.click();
   await expect(page.locator("#fit-error")).toContainText("Your text is still here");
   await expect(page.getByLabel("CV text")).toHaveValue(cvText);
@@ -44,4 +44,17 @@ test("the paste flow preserves both fields after a retryable error and presents 
   const share = await page.getByRole("link", { name: "Share the free tool on WhatsApp" }).getAttribute("href");
   expect(decodeURIComponent(share ?? "")).toContain("https://careeros.live/cv-fit-check?");
   expect(decodeURIComponent(share ?? "")).not.toContain("78%");
+});
+
+test("the homepage fits a narrow phone and keeps the checker reachable", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Know your fit");
+  const width = await page.evaluate(() => ({
+    viewport: window.innerWidth,
+    site: document.documentElement.scrollWidth,
+  }));
+  expect(width.site).toBeLessThanOrEqual(width.viewport);
+  await page.locator("main").getByRole("link", { name: "Check my fit" }).click();
+  await expect(page.getByRole("textbox", { name: "Job advert", exact: true })).toBeVisible();
 });

@@ -5,6 +5,7 @@ import { clearLegacyFitPreview, FIT_PREVIEW_KEY, saveFitPreview } from "@/lib/fi
 import Link from "next/link";
 import { Show } from "@clerk/nextjs";
 import { usePostHog } from "posthog-js/react";
+import styles from "./public-ui.module.css";
 
 interface PreviewResult {
   fitScore: number;
@@ -21,22 +22,6 @@ const EXAMPLE_RESULT: PreviewResult = {
   missingCount: 1,
   teaser: "The Data Analyst advert asks for Power BI dashboards. The CV shows spreadsheet reports and SQL queries, but not a Power BI dashboard.",
 };
-
-function ScoreRing({ score }: { score: number }) {
-  const dash = (score / 100) * 264;
-  const color = score >= 70 ? "#22c55e" : score >= 45 ? "#f59e0b" : "#ef4444";
-  return (
-    <svg width="120" height="120" viewBox="0 0 100 100" role="img" aria-label={`${score}% estimated fit`}>
-      <circle cx="50" cy="50" r="42" fill="none" stroke="rgba(255,255,255,.07)" strokeWidth="7" />
-      <circle
-        cx="50" cy="50" r="42" fill="none" stroke={color} strokeWidth="7" strokeLinecap="round"
-        strokeDasharray={`${dash} 264`} transform="rotate(-90 50 50)"
-        style={{ transition: "stroke-dasharray 1s ease" }}
-      />
-      <text x="50" y="54" textAnchor="middle" fill="#fafafa" fontSize="24" fontWeight="700">{score}%</text>
-    </svg>
-  );
-}
 
 export default function LeadMagnet() {
   const posthog = usePostHog();
@@ -102,208 +87,131 @@ export default function LeadMagnet() {
     }
   };
 
+  const startOver = () => {
+    setStep("job");
+    setResult(null);
+    setError("");
+    if (isExample) {
+      setIsExample(false);
+      return;
+    }
+    setJobText("");
+    setCvText("");
+    try { sessionStorage.removeItem(FIT_PREVIEW_KEY); } catch { /* storage can be disabled */ }
+  };
+
   return (
-    <section id="fit-check" className="relative scroll-mt-20 overflow-hidden px-5 pb-14 pt-5 sm:px-6 sm:pb-20">
-      <div className="absolute inset-0 bg-[#0a0a0f]" />
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[300px] bg-cyan-500/5 blur-[120px] rounded-full pointer-events-none" />
+    <section id="fit-check" className={styles.checkSection} aria-labelledby="fit-check-heading">
+      <div className={styles.wrap}>
+        <header className={styles.checkHeader}>
+          <div>
+            <p className={styles.eyebrow}>The fit checker / Free to use</p>
+            <h2 id="fit-check-heading" className={styles.title}>Put your CV to the test.</h2>
+          </div>
+          <p className={styles.summary}>Two short steps. See what fits and what needs more evidence. No account or file upload needed.</p>
+        </header>
+        <div className={styles.desk}>
+          <div className={styles.rail}>
+            <p className={styles.railLabel}>Your fit check</p>
+            <ol className={styles.railList} aria-label="Fit check progress">
+              {(["job", "cv", "result"] as const).map((id,index) => (
+                <li key={id} aria-current={step === id ? "step" : undefined}>
+                  <span className={styles.stepDot} aria-hidden="true">{index+1}</span>
+                  {["Job advert", "Your CV", "Fit report"][index]}
+                </li>
+              ))}
+            </ol>
+          </div>
+          <div className={styles.workspace}>
+            {step === "job" && (
+              <form className={styles.field} onSubmit={(event) => {
+                event.preventDefault();
+                if (jobText.trim().length < 100) {
+                  setError("Paste the full job advert — at least a few sentences.");
+                  return;
+                }
+                setError("");
+                posthog?.capture("fit_job_step_completed");
+                setStep("cv");
+              }}>
+                <label htmlFor="fit-job-input" className={styles.fieldTitle}>Job advert</label>
+                <p id="fit-job-help" className={styles.fieldIntro}>Include the responsibilities and must-have skills, not just the title.</p>
+                <textarea id="fit-job-input" maxLength={8000} value={jobText} aria-invalid={Boolean(error)} aria-describedby={error ? "fit-job-help fit-error" : "fit-job-help"}
+                  ref={(element) => { focusTarget.current = element; }}
+                  placeholder="Paste the role and requirements here…"
+                  onFocus={() => {
+                    if (!startedInput.current) {
+                      startedInput.current = true;
+                      posthog?.capture("fit_input_focused");
+                    }
+                  }}
+                  onChange={(event) => { setJobText(event.target.value); if (error) setError(""); }} />
+                {error && <p id="fit-error" role="alert" className={styles.fieldError}>{error}</p>}
+                <div className={styles.actions}>
+                  <button type="submit" className={styles.button}>Next: Add your CV <span aria-hidden="true">→</span></button>
+                  <button type="button" className={styles.secondary} onClick={() => {
+                    setError("");
+                    setIsExample(true);
+                    setResult(EXAMPLE_RESULT);
+                    setStep("result");
+                    posthog?.capture("fit_example_opened");
+                  }}>Try a sample result</button>
+                </div>
+              </form>
+            )}
 
-      <div className="relative mx-auto max-w-3xl text-center">
-        <div className="inline-flex items-center gap-2 rounded-full bg-cyan-500/10 border border-cyan-500/20 px-4 py-1.5 mb-6">
-          <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
-          <span className="text-xs text-cyan-400 font-medium mono">Try it right now — no account needed</span>
-        </div>
+            {step === "cv" && (
+              <form className={styles.field} aria-busy={loading} onSubmit={(event) => { event.preventDefault(); void runPreview(); }}>
+                <label htmlFor="fit-cv-input" className={styles.fieldTitle}>CV text</label>
+                <p className={styles.fieldIntro}>Paste enough of your experience and skills to compare with the advert.</p>
+                <textarea id="fit-cv-input" maxLength={15000} value={cvText} disabled={loading} aria-invalid={Boolean(error)}
+                  aria-describedby={error ? "fit-privacy fit-error" : "fit-privacy"}
+                  ref={(element) => { focusTarget.current = element; }}
+                  placeholder="Paste your CV text here…"
+                  onChange={(event) => { setCvText(event.target.value); if (error) setError(""); }} />
+                <p id="fit-privacy" className={styles.fieldMeta}>You can omit names, contact details, and addresses. Text is sent for scoring but isn’t carried over after sign-up. <Link href="/privacy" className={styles.inlineLink}>Privacy</Link></p>
+                {error && <p id="fit-error" role="alert" className={styles.fieldError}>{error}</p>}
+                <div className={styles.actions}>
+                  <button type="button" className={styles.secondary} disabled={loading} onClick={() => { setStep("job"); setError(""); }}>← Back</button>
+                  <button type="submit" className={styles.button} disabled={loading}>{loading ? "Checking your fit…" : "Score my fit"}</button>
+                </div>
+                {loading && <p className={styles.fieldMeta} role="status">Comparing the advert with your CV…</p>}
+              </form>
+            )}
 
-        <h2 className="font-display text-3xl sm:text-4xl font-bold text-white mb-4">
-          Check your fit for <span className="gradient-text">a specific job</span>
-        </h2>
-
-        <p className="text-sm text-zinc-400 max-w-md mx-auto mb-8 leading-relaxed">
-          See what matches, what your CV doesn’t show yet, and what you could improve.
-        </p>
-
-        <div className="agent-card p-4 sm:p-6 text-left border-cyan-500/20 max-w-xl mx-auto">
-          {step === "job" && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 mb-1">
-                <span className="mono text-[10px] font-bold text-cyan-400">STEP 1 OF 2</span>
-                <span className="mono text-[10px] text-zinc-600">· the job</span>
-              </div>
-              <label htmlFor="fit-job-input" className="block text-sm font-semibold text-zinc-200">Job advert</label>
-              <textarea
-                id="fit-job-input"
-                aria-describedby={error ? "fit-error" : undefined}
-                aria-invalid={Boolean(error)}
-                maxLength={8000}
-                ref={(element) => { focusTarget.current = element; }}
-                value={jobText}
-                onFocus={() => {
-                  if (!startedInput.current) {
-                    startedInput.current = true;
-                    posthog?.capture("fit_input_focused");
-                  }
-                }}
-                onChange={(e) => { setJobText(e.target.value); if (error) setError(""); }}
-                placeholder="Paste the job advert here — title, requirements, everything…"
-                className="w-full h-32 bg-black/40 border border-white/[0.06] rounded-xl p-3 text-base text-white placeholder:text-zinc-600 focus:outline-none focus:border-cyan-500/40 transition-colors resize-none"
-              />
-              {error && <p id="fit-error" role="alert" className="text-sm text-amber-300">{error}</p>}
-              <button
-                onClick={() => {
-                  if (jobText.trim().length < 100) {
-                    setError("Paste the full job advert — at least a few sentences.");
-                    return;
-                  }
-                  setError("");
-                  posthog?.capture("fit_job_step_completed");
-                  setStep("cv");
-                }}
-                className="w-full agent-button-primary justify-center py-3 text-xs font-bold press-scale"
-              >
-                Next: Add your CV →
-              </button>
-              <button type="button" className="w-full rounded-lg border border-white/10 py-2.5 text-sm text-zinc-300 hover:text-white"
-                onClick={() => {
-                  setError("");
-                  setIsExample(true);
-                  setResult(EXAMPLE_RESULT);
-                  setStep("result");
-                  posthog?.capture("fit_example_opened");
-                }}>
-                Not ready to paste? Try a sample result
-              </button>
-            </div>
-          )}
-
-          {step === "cv" && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 mb-1">
-                <span className="mono text-[10px] font-bold text-cyan-400">STEP 2 OF 2</span>
-                <span className="mono text-[10px] text-zinc-600">· your CV (just paste the text)</span>
-              </div>
-              <label htmlFor="fit-cv-input" className="block text-sm font-semibold text-zinc-200">CV text</label>
-              <textarea
-                id="fit-cv-input"
-                aria-describedby={error ? "fit-privacy fit-error" : "fit-privacy"}
-                aria-invalid={Boolean(error)}
-                maxLength={15000}
-                disabled={loading}
-                ref={(element) => { focusTarget.current = element; }}
-                value={cvText}
-                onChange={(e) => { setCvText(e.target.value); if (error) setError(""); }}
-                placeholder="Paste your CV text — skills, experience, education. Copy it straight from your document or LinkedIn…"
-                className="w-full h-32 bg-black/40 border border-white/[0.06] rounded-xl p-3 text-base text-white placeholder:text-zinc-600 focus:outline-none focus:border-cyan-500/40 transition-colors resize-none"
-              />
-              <p id="fit-privacy" className="text-xs leading-relaxed text-zinc-400">Remove names, phone numbers, and addresses if they’re not needed. Your text is sent for scoring but isn’t carried over after sign-up. <Link href="/privacy" className="underline">Privacy</Link></p>
-              {error && <p id="fit-error" role="alert" className="text-sm text-amber-300">{error}</p>}
-              <div className="flex gap-2">
-                <button
-                  disabled={loading}
-                  onClick={() => { setStep("job"); setError(""); }}
-                  className="agent-button py-3 px-4 text-xs"
-                >
-                  ← Back
-                </button>
-                <button
-                  onClick={runPreview}
-                  disabled={loading}
-                  className="flex-1 agent-button-primary justify-center py-3 text-xs font-bold press-scale disabled:opacity-50"
-                >
-                  {loading ? (
-                    <>
-                      <div className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                      AI is scoring your fit…
-                    </>
-                  ) : (
-                    "Score My Fit — Free"
-                  )}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {step === "result" && result && (
-            <div className="space-y-5 text-center py-2 animate-fade-up">
-              <div className="flex flex-col items-center">
-                <ScoreRing score={result.fitScore} />
-                <h3 tabIndex={-1} ref={(element) => { focusTarget.current = element; }} className="mt-3 text-lg font-bold text-white">
-                  {isExample ? "Example: Data Analyst" : result.verdict}
-                </h3>
-                {isExample && <p className="mt-1 text-sm font-medium text-cyan-200">Fictional advert and CV · illustrative score</p>}
-                <p className="mt-1 text-xs text-zinc-400">A fit estimate is not a prediction of whether you’ll be hired.</p>
-              </div>
-
-              {result.matchedSkills.length > 0 && (
-                <div>
-                  <span className="mono text-[10px] text-zinc-500 uppercase tracking-wider">Evidence of a match:</span>
-                  <div className="flex flex-wrap gap-2 justify-center mt-2">
-                    {result.matchedSkills.map((kw) => (
-                      <span key={kw} className="text-xs font-medium px-3 py-1.5 rounded-lg border bg-green-500/10 border-green-500/20 text-green-400">
-                        ✓ {kw}
-                      </span>
-                    ))}
+            {step === "result" && result && (
+              <div className={styles.result}>
+                <div className={styles.resultHeader}>
+                  <span className={styles.resultScore} role="img" aria-label={`${result.fitScore}% estimated fit`}>{result.fitScore}%</span>
+                  <div>
+                    <p className={styles.eyebrow}>{isExample ? "Fictional advert and CV · illustrative score" : "Fit report · estimate, not a hiring prediction"}</p>
+                    <h3 tabIndex={-1} ref={(element) => { focusTarget.current = element; }} className={styles.resultTitle}>{isExample ? "Example: Data Analyst" : result.verdict}</h3>
                   </div>
                 </div>
-              )}
-
-              {result.missingCount > 0 && (
-                <div className="rounded-xl border border-amber-500/20 bg-amber-500/[0.05] p-4 text-left">
-                  <p className="text-sm text-amber-300 font-semibold mb-1.5">
-                    {result.missingCount} requirement{result.missingCount !== 1 ? "s" : ""} not clearly evidenced
-                  </p>
-                  {result.teaser && (
-                    <p className="text-xs text-zinc-400 leading-relaxed mb-3">{result.teaser}</p>
+                {result.matchedSkills.length > 0 && (
+                  <div><strong>Evidence of a match</strong><ul className={styles.chips}>{result.matchedSkills.map((skill, index) => <li key={`${index}-${skill}`}>{skill}</li>)}</ul></div>
+                )}
+                {result.missingCount > 0 && (
+                  <div className={styles.evidence}>
+                    <strong>{result.missingCount} requirement{result.missingCount !== 1 ? "s" : ""} not clearly evidenced</strong>
+                    {result.teaser && <p>{result.teaser}</p>}
+                    <p><strong>Next step:</strong> If you have relevant experience, add a bullet naming the tool you used, what you did, and the result.</p>
+                  </div>
+                )}
+                <div className={styles.actions}>
+                  <button type="button" onClick={startOver} className={isExample ? styles.button : styles.secondary}>{isExample ? "Check my own fit" : "Check another role"}</button>
+                  {!isExample && (
+                    <Show when="signed-in" fallback={<Link href="/sign-up" onClick={() => posthog?.capture("fit_preview_signup_clicked")} className={styles.button}>Continue with a free account</Link>}>
+                      <Link href="/dashboard" className={styles.button}>Open my dashboard</Link>
+                    </Show>
                   )}
-                  <p className="text-xs text-amber-300 mt-2">Next step: If you have relevant experience, add one CV bullet naming the tool you used, what you did, and the result.</p>
                 </div>
-              )}
-
-              <div className="h-px w-full bg-white/[0.06]" />
-
-              {isExample ? (
-                <button type="button" onClick={() => { setResult(null); setIsExample(false); setStep("job"); }} className="agent-button agent-button-primary">Check my own fit</button>
-              ) : <div className="space-y-3">
-                <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
-                  You can create a free account to use CareerOS. Your CV and advert text won’t carry over. Add them again if you want a full analysis.
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    onClick={() => {
-                      setStep("job"); setResult(null); setJobText(""); setCvText("");
-                      try { sessionStorage.removeItem(FIT_PREVIEW_KEY); } catch {}
-                    }}
-                    className="agent-button py-2.5 text-xs font-medium"
-                  >
-                    Check another role
-                  </button>
-                  <Show when="signed-out"><Link
-                    href="/sign-up"
-                    onClick={() => posthog?.capture("fit_preview_signup_clicked")}
-                    className="agent-button-primary py-2.5 text-xs font-bold group press-scale"
-                  >
-                    Continue with a free account
-                    <svg className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
-                    </svg>
-                  </Link></Show>
-                  <Show when="signed-in"><Link href="/dashboard" className="agent-button-primary py-2.5 text-xs font-bold">Open my dashboard</Link></Show>
-                </div>
-                <a
-                  href={`https://api.whatsapp.com/send?text=${encodeURIComponent(
-                    "Check how your CV fits a job advert. Free, no account needed: https://careeros.live/cv-fit-check?utm_source=whatsapp&utm_medium=share#fit-check",
-                  )}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => posthog?.capture("fit_preview_shared", { channel: "whatsapp" })}
-                  className="inline-flex items-center gap-1.5 mono text-[11px] text-green-400/80 hover:text-green-300 transition-colors"
-                >
-                  <svg className="h-3.5 w-3.5" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z"/>
-                  </svg>
-                  Share the free tool on WhatsApp
-                </a>
-              </div>}
-            </div>
-          )}
+                {!isExample && (
+                  <p className={styles.fieldMeta}>Your CV and advert text won’t carry over after sign-up. <a href={`https://api.whatsapp.com/send?text=${encodeURIComponent("Check how your CV fits a job advert. Free, no account needed: https://careeros.live/cv-fit-check?utm_source=whatsapp&utm_medium=share#fit-check")}`} target="_blank" rel="noopener noreferrer" className={styles.inlineLink} onClick={() => posthog?.capture("fit_preview_shared", { channel: "whatsapp" })}>Share the free tool on WhatsApp</a></p>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </section>
