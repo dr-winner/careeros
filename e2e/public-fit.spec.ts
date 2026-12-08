@@ -13,8 +13,9 @@ test("the sample is labeled, free, and never calls the scorer or carries a resul
   await expect(page.getByText("Fictional advert and CV · illustrative score")).toBeVisible();
   await expect(page.getByRole("link", { name: "Continue with a free account" })).toHaveCount(0);
   await expect.poll(() => calls).toBe(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("careeros_fit_summary_v1"))).toBeNull();
   await page.getByRole("button", { name: "Check my own fit" }).click();
-  await expect(page.getByLabel("Job advert")).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "Job advert", exact: true })).toBeFocused();
 });
 
 test("the paste flow preserves both fields after a retryable error and presents the result", async ({ page }) => {
@@ -29,13 +30,13 @@ test("the paste flow preserves both fields after a retryable error and presents 
   await page.goto("/");
   await page.locator("main").getByRole("link", { name: "Check my fit" }).first().click();
   await expect(page).toHaveURL(/#fit-check$/);
-  await page.getByLabel("Job advert").fill(jobText);
+  await page.getByRole("textbox", { name: "Job advert", exact: true }).fill(jobText);
   await page.getByRole("button", { name: /Next: Add your CV/ }).click();
   await expect(page.getByLabel("CV text")).toBeFocused();
   await page.getByLabel("CV text").fill(cvText);
   const submit = page.getByRole("button", { name: /Score My Fit/ });
   await submit.click();
-  await expect(page.getByRole("alert")).toContainText("Your text is still here");
+  await expect(page.locator("#fit-error")).toContainText("Your text is still here");
   await expect(page.getByLabel("CV text")).toHaveValue(cvText);
   await submit.click();
   await expect(page.getByRole("heading", { name: "Good fit" })).toBeFocused();
