@@ -23,7 +23,7 @@ const PREMIUM_FEATURES = [
 const EMPLOYER_FEATURES = [
   "Post roles directly on CareerOS",
   "Shown to seekers whose skills match",
-  "Applicants arrive with a fit score",
+  "Candidates can run a fit check before applying",
   "Pilot: first 10 employers free",
 ];
 
@@ -161,10 +161,10 @@ export default function PricingSection() {
               </ul>
 
               <Link
-                href="/pricing"
+                href="/sign-up"
                 className="agent-button agent-button-primary w-full justify-center py-3 text-sm font-bold press-scale group"
               >
-                Get Premium
+                Create an account to upgrade
                 <svg className="h-4 w-4 transition-transform group-hover:translate-x-0.5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
                 </svg>

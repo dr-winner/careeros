@@ -30,7 +30,7 @@ export default function AboutPage() {
         <div className="mb-16">
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-purple-500/10 border border-purple-500/20 mb-6">
             <div className="h-2 w-2 rounded-full bg-purple-400 animate-pulse" />
-            <span className="mono text-xs text-purple-300">Moolre Startup Cup 2026 Entry</span>
+            <span className="mono text-xs text-purple-300">Built for job seekers in Ghana and beyond</span>
           </div>
           <h1 className="text-4xl font-bold mb-6">
             Built for African job seekers.
@@ -54,7 +54,7 @@ export default function AboutPage() {
               },
               {
                 title: "AI fit analysis",
-                desc: "Upload your CV and we use GPT-4o-mini and Claude Sonnet to compare your skills against the job requirements. No fabricated scores — the analysis is based on what's actually in your profile.",
+                desc: "Paste your CV and a job advert to see what matches, what the CV doesn’t show, and what you can improve. A fit estimate is not a prediction of whether you’ll get hired.",
               },
               {
                 title: "CV feedback",
@@ -124,9 +124,7 @@ export default function AboutPage() {
 
         {/* CTA */}
         <div className="text-center pt-8 border-t border-white/5">
-          <Link href="/sign-up" className="agent-button agent-button-primary">
-            Get started — it&apos;s free
-          </Link>
+          <Link href="/cv-fit-check" className="agent-button agent-button-primary">Try the free fit check</Link>
           <p className="mt-4 mono text-xs text-zinc-600">No credit card required</p>
         </div>
       </div>
