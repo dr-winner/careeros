@@ -1,23 +1,28 @@
+import Link from "next/link";
+import styles from "./public-ui.module.css";
+
 const steps = [
-  ["01", "Paste the job advert", "Copy the role description and requirements, whether you found the vacancy on a job board or in a group chat."],
-  ["02", "Paste your CV text", "Add your relevant experience, skills, and education. You don’t need to include your address or contact details."],
-  ["03", "Make one useful edit", "See what already matches and what the CV doesn’t make clear. Add factual evidence where you have it, then check again."],
+  ["01", "Bring the advert", "Copy the responsibilities and requirements from a job board, employer site, or group chat."],
+  ["02", "Compare your CV", "Paste your experience and skills. You can leave out your name, address, and contact details."],
+  ["03", "Make one useful edit", "Show the work you’ve actually done. If a requirement isn’t a fit, make that decision before you apply."],
 ] as const;
 
 export default function HowItWorks() {
   return (
-    <section className="border-y border-white/5 px-6 py-16 sm:py-20" aria-labelledby="fit-how-heading">
-      <div className="mx-auto max-w-5xl">
-        <h2 id="fit-how-heading" className="font-display text-center text-3xl font-bold text-white sm:text-4xl">From job advert to next step</h2>
-        <ol className="mt-8 grid gap-4 sm:grid-cols-3">
+    <section id="how-it-works" className={styles.section} aria-labelledby="fit-how-heading">
+      <div className={styles.wrap}>
+        <p className={styles.eyebrow}>From advert to action</p>
+        <h2 id="fit-how-heading" className={styles.title}>Three steps before you hit apply.</h2>
+        <ol className={styles.steps}>
           {steps.map(([number, title, description]) => (
-            <li key={number} className="rounded-2xl border border-white/10 bg-white/[0.025] p-6">
-              <span aria-hidden="true" className="mono text-sm text-cyan-300">{number}</span>
-              <h3 className="mt-3 text-lg font-semibold text-white">{title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-zinc-400">{description}</p>
+            <li key={number}>
+              <span aria-hidden="true" className={styles.eyebrow}>{number}</span>
+              <h3>{title}</h3>
+              <p>{description}</p>
             </li>
           ))}
         </ol>
+        <p className={styles.note}>Already using CareerOS to track roles? <Link href="/sign-in" className={styles.inlineLink}>Sign in to your workspace.</Link></p>
       </div>
     </section>
   );

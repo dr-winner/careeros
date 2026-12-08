@@ -1,48 +1,32 @@
 "use client";
 
-import { SignInButton, Show, UserButton } from "@clerk/nextjs";
+import { useUser, UserButton } from "@clerk/nextjs";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import Logo from "./logo";
+import styles from "./public-ui.module.css";
 
 export default function Nav() {
-  const fitLink = usePathname() === "/cv-fit-check" ? "#fit-check" : "/#fit-check";
+  const { isSignedIn } = useUser();
+  const onChecker = usePathname() === "/cv-fit-check";
   return (
-    <nav className="fixed top-0 left-0 right-0 z-50 glass-dark">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-        <Link href="/" className="flex items-center gap-3">
-          <Logo size="md" variant="full" />
+    <header className={styles.nav}>
+      <a href="#main-content" className={styles.skip}>Skip to content</a>
+      <nav className={`${styles.wrap} ${styles.navInner}`} aria-label="Main navigation">
+        <Link href="/" className={styles.wordmark} aria-label="CareerOS home">
+          <span className={styles.mark} aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M17.6 5.8A7.2 7.2 0 1 0 18 18" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round"/><path d="m9 12.3 2.6 2.7 6.1-6.1" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"/></svg></span>
+          CareerOS
         </Link>
-
-        <div className="hidden md:flex items-center gap-1">
-          <Link href="/cv-fit-check" className="rounded-lg px-4 py-2 text-sm font-medium text-zinc-300 hover:text-white hover:bg-white/5">
-            Free CV fit check
-          </Link>
-          <Link
-            href="/employers"
-            className="rounded-lg px-4 py-2 text-sm font-medium text-cyan-400/70 transition-colors hover:text-cyan-300 hover:bg-cyan-500/5"
-          >
-            For Employers
-          </Link>
+        <div className={styles.navLinks}>
+          <Link href="/cv-fit-check" aria-current={onChecker ? "page" : undefined}>CV fit checker</Link>
+          <Link href="/#how-it-works">How it works</Link>
+          <Link href="/employers">For employers</Link>
         </div>
-
-        <div className="flex items-center gap-2 sm:gap-3">
-          <Show when="signed-out">
-            <SignInButton mode="modal">
-              <button className="rounded-lg px-2 sm:px-4 py-2 text-sm font-medium text-zinc-400 transition-colors hover:text-white hover:bg-white/5">
-                Sign in
-              </button>
-            </SignInButton>
-            <Link href={fitLink} className="agent-button agent-button-primary !px-3 !py-2.5 !text-sm">
-              Check my fit
-            </Link>
-          </Show>
-          <Show when="signed-in">
-            <Link href="/dashboard" className="px-2 text-sm text-zinc-300 hover:text-white">Dashboard</Link>
-            <UserButton />
-          </Show>
+        <div className={styles.navActions}>
+          <Link href={isSignedIn ? "/dashboard" : "/sign-in"} className={styles.plain}>{isSignedIn ? "Dashboard" : "Sign in"}</Link>
+          <a href="#fit-check" className={`${styles.outline} ${styles.narrowBtn}`}>Check my fit</a>
+          {isSignedIn && <UserButton />}
         </div>
-      </div>
-    </nav>
+      </nav>
+    </header>
   );
 }
