@@ -94,6 +94,12 @@ export default function DashboardPage() {
     if (isLoaded && isUserLoaded && userId &&
         user?.publicMetadata?.onboardingComplete !== true &&
         !hasCompletedOnboardingLocally(userId)) {
+      // A visitor who just ran the public fit check should see the promised
+      // summary before profile setup. Check storage here so the async render
+      // of the banner cannot race this redirect.
+      try {
+        if (readFitPreview(sessionStorage, Date.now(), userId)) return;
+      } catch { /* storage may be disabled */ }
       router.replace("/guided-onboarding");
     }
   }, [isLoaded, isUserLoaded, userId, router, user?.publicMetadata?.onboardingComplete]);
@@ -166,7 +172,7 @@ export default function DashboardPage() {
         const p = profileData?.user;
         const hasCV = (resumesData.resumes?.length || 0) > 0;
         const checks = [
-          { label: "Upload a CV", done: hasCV },
+          { label: "Add CV text", done: hasCV },
           { label: "Add headline", done: !!p?.headline },
           { label: "Set experience level", done: !!p?.experience },
           { label: "Set desired role", done: !!p?.desiredRole },
@@ -311,6 +317,32 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {previewCarry && (
+          <div className="animate-fade-up delay-100 rounded-2xl border border-cyan-500/25 bg-gradient-to-br from-cyan-500/[0.08] to-purple-500/[0.05] p-5">
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div>
+                <p className="mono text-xs text-cyan-400 uppercase tracking-widest mb-1">
+                  Your instant check: {previewCarry.fitScore}% estimated fit
+                </p>
+                <p className="text-sm text-zinc-300">
+                  {previewCarry.missingCount > 0
+                    ? `${previewCarry.missingCount} requirement${previewCarry.missingCount !== 1 ? "s" : ""} not clearly shown in the preview. Add your CV text to run a full analysis.`
+                    : "Your CV and advert weren’t saved from the instant check. Add your CV text to analyse a job."}
+                </p>
+              </div>
+              <Link
+                href="/resumes"
+                className="agent-button-primary px-5 py-2.5 text-sm font-bold press-scale flex-shrink-0"
+              >
+                Add your CV text →
+              </Link>
+            </div>
+            {user?.publicMetadata?.onboardingComplete !== true && (
+              <Link href="/guided-onboarding" className="mt-3 inline-block text-sm text-cyan-200 underline">Set up my profile</Link>
+            )}
+          </div>
+        )}
+
         {/* Profile completion nudge — shown only when incomplete and user has finished onboarding */}
         {profileCompletion && profileCompletion.pct < 100 && profileCompletion.missing.length > 0 && (
           <div className="animate-fade-up agent-card border-cyan-500/20 p-4">
@@ -333,7 +365,7 @@ export default function DashboardPage() {
               {profileCompletion.missing.map((item) => (
                 <a
                   key={item}
-                  href={item === "Upload a CV" ? "/resumes" : "/profile"}
+                  href={item === "Add CV text" ? "/resumes" : "/profile"}
                   className="flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-400 hover:border-cyan-500/30 hover:text-cyan-400 transition-all"
                 >
                   <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -406,29 +438,6 @@ export default function DashboardPage() {
         </div>
 
         {/* Instant-check carryover: greet with their score, close the loop */}
-        {previewCarry && (
-          <div className="animate-fade-up delay-100 rounded-2xl border border-cyan-500/25 bg-gradient-to-br from-cyan-500/[0.08] to-purple-500/[0.05] p-5">
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div>
-                <p className="mono text-xs text-cyan-400 uppercase tracking-widest mb-1">
-                  Your instant check: {previewCarry.fitScore}% estimated fit
-                </p>
-                <p className="text-sm text-zinc-300">
-                  {previewCarry.missingCount > 0
-                    ? `${previewCarry.missingCount} requirement${previewCarry.missingCount !== 1 ? "s" : ""} not clearly shown in the preview. Add a CV to run a full analysis.`
-                    : "Your CV and advert weren’t saved from the instant check. Add a CV to analyse a job."}
-                </p>
-              </div>
-              <Link
-                href="/resumes"
-                className="agent-button-primary px-5 py-2.5 text-sm font-bold press-scale flex-shrink-0"
-              >
-                Manage my CVs →
-              </Link>
-            </div>
-          </div>
-        )}
-
         {/* Free-tier quota meter (hidden for premium users) */}
         {quota && (
           <div className="animate-fade-up delay-200 rounded-2xl border border-white/[0.08] bg-[#0d0d18] p-5">
@@ -495,7 +504,7 @@ export default function DashboardPage() {
             </div>
             <div className="space-y-2">
               {[
-                { step: "1", label: "Upload your CV", desc: "Lets AI extract your skills for matching", href: "/resumes", done: analytics.resumeCount > 0 },
+                { step: "1", label: "Add your CV text", desc: "Lets AI extract your skills for matching", href: "/resumes", done: analytics.resumeCount > 0 },
                 { step: "2", label: "Browse jobs", desc: "Find roles and see your fit score", href: "/jobs", done: false },
                 { step: "3", label: "Apply with confidence", desc: "Generate a cover letter, prep for interviews", href: "/cover-letter", done: false },
               ].map((item) => (
@@ -691,7 +700,7 @@ export default function DashboardPage() {
             <div className="grid gap-3 sm:grid-cols-3">
               {[
                 { label: "Moved forward", value: `${analytics.responseRate}%`, cardClass: "stat-card stat-card-cyan", hint: ADVANCED_RATE_HELPER },
-                { label: "CVs Uploaded", value: analytics.resumeCount, cardClass: "stat-card stat-card-purple" },
+                { label: "CVs saved", value: analytics.resumeCount, cardClass: "stat-card stat-card-purple" },
                 { label: "Active Alerts", value: analytics.alertCount, cardClass: "stat-card stat-card-amber" },
               ].map((item, i) => (
                 <div key={i} className={item.cardClass}>

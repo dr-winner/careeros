@@ -68,7 +68,7 @@ export default function EmployersPage() {
           <Logo size="sm" variant="full" />
           <span className="text-xs text-zinc-500 ml-1">for Employers</span>
         </Link>
-        <Link href="/dashboard" className="agent-button text-sm px-4 py-2">
+        <Link href="/cv-fit-check" className="agent-button text-sm px-4 py-2">
           Job Seekers →
         </Link>
       </nav>
@@ -126,7 +126,7 @@ export default function EmployersPage() {
                 </div>
                 <h3 className="text-lg font-bold text-white mb-2">Listing Submitted! ✅</h3>
                 <p className="text-sm text-zinc-400 mb-6">
-                  Your job opening is in review and goes live within 24 hours. Once approved, job seekers can search for it, run fit-matching analyses, and apply directly.
+                  Your job opening was submitted for review. Once approved, job seekers can search for it, check their fit, and apply using the contact details you provided.
                 </p>
                 <button
                   type="button"
@@ -155,7 +155,7 @@ export default function EmployersPage() {
             ) : (
               <>
                 <h2 className="text-lg font-bold text-white mb-1">List an active opening</h2>
-                <p className="text-sm text-zinc-500 mb-6">Publish a role directly to the CareerOS network.</p>
+                <p className="text-sm text-zinc-500 mb-6">Submit your role for review. Approved roles appear in CareerOS listings.</p>
 
                 <form onSubmit={handleJobSubmit} className="space-y-4">
                   <div className="grid sm:grid-cols-2 gap-4">
@@ -269,7 +269,7 @@ export default function EmployersPage() {
                   </div>
 
                   <div className="border-t border-white/5 pt-4 mt-2">
-                    <p className="text-xs text-zinc-400 font-semibold mb-3 mono">YOUR CONTACT INFO (INTERNAL USE)</p>
+                    <p className="text-xs text-zinc-400 font-semibold mb-3 mono">PUBLIC LISTING CONTACT</p>
                     <div className="grid sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs text-zinc-500 mb-1.5">Your Name *</label>
@@ -294,7 +294,7 @@ export default function EmployersPage() {
                       </div>
                     </div>
                     <p className="mono text-[10px] text-zinc-600 mt-2">
-                      Your name and email appear as the contact on the published listing so candidates can reach you.
+                      If approved, your name and email will appear on the listing. Use a recruiting inbox that you’re comfortable making public.
                     </p>
                     {/* Honeypot — hidden from humans, bots fill it and get silently dropped */}
                     <input
@@ -317,7 +317,7 @@ export default function EmployersPage() {
                     disabled={jobStatus === "loading"}
                     className="w-full agent-button-primary py-3"
                   >
-                    {jobStatus === "loading" ? "Publishing listing..." : "Publish Job Listing"}
+                    {jobStatus === "loading" ? "Submitting for review…" : "Submit listing for review"}
                   </button>
                 </form>
               </>

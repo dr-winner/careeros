@@ -1,0 +1,47 @@
+import { expect, test } from "@playwright/test";
+
+const jobText = "Data Analyst: build and present weekly KPI dashboards using Excel, SQL and Power BI. Clean incoming sales data and explain results to the regional operations teams.";
+const cvText = "Analyst with experience analysing sales data, writing SQL queries and creating weekly reports in Excel. I also helped an operations team use the numbers to identify stock gaps across retail sites.";
+
+test("the sample is labeled, free, and never calls the scorer or carries a result", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/fit-preview", (route) => { calls++; return route.abort(); });
+  await page.goto("/cv-fit-check");
+  await expect(page.getByRole("heading", { name: "Compare your CV with a job advert" })).toBeVisible();
+  await page.getByRole("button", { name: /Try a sample result/i }).click();
+  await expect(page.getByRole("heading", { name: "Example: Data Analyst" })).toBeFocused();
+  await expect(page.getByText("Fictional advert and CV · illustrative score")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Continue with a free account" })).toHaveCount(0);
+  await expect.poll(() => calls).toBe(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("careeros_fit_summary_v1"))).toBeNull();
+  await page.getByRole("button", { name: "Check my own fit" }).click();
+  await expect(page.getByRole("textbox", { name: "Job advert", exact: true })).toBeFocused();
+});
+
+test("the paste flow preserves both fields after a retryable error and presents the result", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/fit-preview", async (route) => {
+    calls++;
+    expect(route.request().postDataJSON()).toEqual({ jobText, cvText });
+    await route.fulfill(calls === 1
+      ? { status: 503, json: { error: "test outage" } }
+      : { status: 200, json: { fitScore: 78, verdict: "Good fit", matchedSkills: ["Excel", "SQL"], missingCount: 1, teaser: "The CV doesn’t show Power BI." } });
+  });
+  await page.goto("/");
+  await page.locator("main").getByRole("link", { name: "Check my fit" }).first().click();
+  await expect(page).toHaveURL(/#fit-check$/);
+  await page.getByRole("textbox", { name: "Job advert", exact: true }).fill(jobText);
+  await page.getByRole("button", { name: /Next: Add your CV/ }).click();
+  await expect(page.getByLabel("CV text")).toBeFocused();
+  await page.getByLabel("CV text").fill(cvText);
+  const submit = page.getByRole("button", { name: /Score My Fit/ });
+  await submit.click();
+  await expect(page.locator("#fit-error")).toContainText("Your text is still here");
+  await expect(page.getByLabel("CV text")).toHaveValue(cvText);
+  await submit.click();
+  await expect(page.getByRole("heading", { name: "Good fit" })).toBeFocused();
+  await expect(page.getByRole("img", { name: "78% estimated fit" })).toBeVisible();
+  const share = await page.getByRole("link", { name: "Share the free tool on WhatsApp" }).getAttribute("href");
+  expect(decodeURIComponent(share ?? "")).toContain("https://careeros.live/cv-fit-check?");
+  expect(decodeURIComponent(share ?? "")).not.toContain("78%");
+});
