@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isInterviewVideoPilotEnabled } from "@/lib/interview-video-pilot";
 import { prisma } from "@/lib/db";
 import { checkRateLimit, getRateLimitHeaders, RATE_LIMITS } from "@/lib/ratelimit";
 import { appendInterviewSignal, listInterviewSignals, parseIncomingSignal } from "@/lib/interview-signal";
@@ -7,6 +8,9 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ code: string }> },
 ) {
+  if (!isInterviewVideoPilotEnabled()) {
+    return NextResponse.json({ error: "Video interviews are not available on this deployment." }, { status: 404 });
+  }
   try {
     const { code } = await params;
     const roomCode = code.toUpperCase();
@@ -29,6 +33,9 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ code: string }> },
 ) {
+  if (!isInterviewVideoPilotEnabled()) {
+    return NextResponse.json({ error: "Video interviews are not available on this deployment." }, { status: 404 });
+  }
   try {
     const ip = request.headers.get("x-forwarded-for")?.split(",")[0] || "anonymous";
     const rateLimitResult = await checkRateLimit("interview-signal", RATE_LIMITS.default, ip, {

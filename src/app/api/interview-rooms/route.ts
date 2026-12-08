@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isInterviewVideoPilotEnabled } from "@/lib/interview-video-pilot";
 import { prisma } from "@/lib/db";
 import { getDbUserId } from "@/lib/auth";
 
@@ -9,6 +10,9 @@ function generateCode(): string {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isInterviewVideoPilotEnabled()) {
+    return NextResponse.json({ error: "Video interviews are not available on this deployment." }, { status: 404 });
+  }
   try {
     const userId = await getDbUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

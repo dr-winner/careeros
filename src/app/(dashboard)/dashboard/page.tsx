@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import CVUpload from "@/app/components/cv-upload";
 import CVAnalysisScreen from "@/components/cv-analysis-screen";
+import { hasCompletedOnboardingLocally } from "@/lib/onboarding-client";
 import { ADVANCED_RATE_HELPER, advancedRatePercent, isInterviewPipelineStatus } from "@/lib/application-stats";
 
 export default function DashboardPage() {
@@ -92,17 +93,10 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (isLoaded && isUserLoaded && userId) {
-      const localComplete = localStorage.getItem("onboardingComplete");
-      const serverComplete = user?.publicMetadata?.onboardingComplete;
-
-      if (!localComplete && !serverComplete) {
-        router.push("/guided-onboarding");
-      } else if (serverComplete && !localComplete) {
-        localStorage.setItem("onboardingComplete", "true");
-      } else if (localComplete && !serverComplete) {
-        fetch("/api/user/onboarding", { method: "POST" }).catch(console.error);
-      }
+    if (isLoaded && isUserLoaded && userId &&
+        user?.publicMetadata?.onboardingComplete !== true &&
+        !hasCompletedOnboardingLocally(userId)) {
+      router.replace("/guided-onboarding");
     }
   }, [isLoaded, isUserLoaded, userId, router, user?.publicMetadata?.onboardingComplete]);
 

@@ -29,11 +29,7 @@ export default function LiveRoomCall({
   media: InterviewMedia;
   onLeave: () => void;
 }) {
-  const peerIdRef = useRef(
-    typeof crypto !== "undefined" && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `p-${Math.random().toString(36).slice(2)}`,
-  );
+  const peerIdRef = useRef<string | null>(null);
   const lastSeqRef = useRef(0);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -51,7 +47,6 @@ export default function LiveRoomCall({
   );
   const [remoteName, setRemoteName] = useState("Waiting…");
   const [mediaReady, setMediaReady] = useState(false);
-  const startedAtRef = useRef(Date.now());
 
   const postSignal = useCallback(
     async (type: InterviewSignal["type"], payload: unknown = null) => {
@@ -108,23 +103,28 @@ export default function LiveRoomCall({
   }, [media.stream, mediaReady]);
 
   useEffect(() => {
-    const tick = window.setInterval(() => setElapsed(Date.now() - startedAtRef.current), 1000);
+    const startedAt = Date.now();
+    const tick = window.setInterval(() => setElapsed(Date.now() - startedAt), 1000);
     return () => window.clearInterval(tick);
   }, []);
 
   useEffect(() => {
     if (!mediaReady) return;
+    const peerId = (peerIdRef.current ??=
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `p-${Math.random().toString(36).slice(2)}`);
     let stopped = false;
 
     const handle = async (signal: InterviewSignal) => {
-      if (signal.peerId === peerIdRef.current) return;
+      if (signal.peerId === peerId) return;
       if (signal.type === "hello") {
         const name =
           signal.payload && typeof signal.payload === "object" && "name" in signal.payload
             ? String((signal.payload as { name?: string }).name || "")
             : "";
         if (name) setRemoteName(name);
-        if (shouldCreateOffer(peerIdRef.current, signal.peerId) && !makingOfferRef.current) {
+        if (shouldCreateOffer(peerId, signal.peerId) && !makingOfferRef.current) {
           makingOfferRef.current = true;
           setStatus("connecting");
           const pc = await ensurePeer();

@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isInterviewVideoPilotEnabled } from "@/lib/interview-video-pilot";
 import { prisma } from "@/lib/db";
 
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ code: string }> },
 ) {
+  if (!isInterviewVideoPilotEnabled()) {
+    return NextResponse.json({ error: "Video interviews are not available on this deployment." }, { status: 404 });
+  }
   try {
     const { code } = await params;
     const room = await prisma.interviewRoom.findUnique({

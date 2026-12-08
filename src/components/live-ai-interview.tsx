@@ -77,17 +77,20 @@ export default function LiveAiInterview({
   const [speechOk, setSpeechOk] = useState(false);
   const [ttsOk, setTtsOk] = useState(false);
   const [level, setLevel] = useState(0);
-  const startedAtRef = useRef(Date.now());
 
   useEffect(() => {
-    const rec = canUseSpeechRecognition();
-    setSpeechOk(rec);
-    setTtsOk(canUseSpeechSynthesis());
-    setTypedOpen(!rec);
+    const frame = window.requestAnimationFrame(() => {
+      const rec = canUseSpeechRecognition();
+      setSpeechOk(rec);
+      setTtsOk(canUseSpeechSynthesis());
+      setTypedOpen(!rec);
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {
-    const tick = window.setInterval(() => setElapsed(Date.now() - startedAtRef.current), 1000);
+    const startedAt = Date.now();
+    const tick = window.setInterval(() => setElapsed(Date.now() - startedAt), 1000);
     return () => window.clearInterval(tick);
   }, []);
 
@@ -136,14 +139,17 @@ export default function LiveAiInterview({
   useEffect(() => {
     if (!lastAssistant || voiceMuted || !ttsOk) return;
     if (lastSpokenRef.current === lastAssistant) return;
-    lastSpokenRef.current = lastAssistant;
     let cancelled = false;
-    setSpeaking(true);
-    speakInterviewLine(lastAssistant).finally(() => {
-      if (!cancelled) setSpeaking(false);
+    const frame = window.requestAnimationFrame(() => {
+      lastSpokenRef.current = lastAssistant;
+      setSpeaking(true);
+      speakInterviewLine(lastAssistant).finally(() => {
+        if (!cancelled) setSpeaking(false);
+      });
     });
     return () => {
       cancelled = true;
+      window.cancelAnimationFrame(frame);
     };
   }, [lastAssistant, ttsOk, voiceMuted]);
 
@@ -226,8 +232,14 @@ export default function LiveAiInterview({
   }, [isLoading, micOn, speaking, speechOk, submitDraft]);
 
   useEffect(() => {
-    if (waitingOnYou && micOn && speechOk) startListening();
-    if (!waitingOnYou || !micOn) stopListening();
+    const frame = window.requestAnimationFrame(() => {
+      if (waitingOnYou && micOn && speechOk && !window.speechSynthesis?.speaking) {
+        startListening();
+      } else if (!waitingOnYou || !micOn) {
+        stopListening();
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [waitingOnYou, micOn, speechOk, startListening, stopListening]);
 
   const toggleCam = () => {
