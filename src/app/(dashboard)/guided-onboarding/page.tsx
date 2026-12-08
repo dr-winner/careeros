@@ -43,7 +43,7 @@ const STEP_ICONS = [
   "M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9",
 ];
 
-const STEP_LABELS = ["Welcome", "Profile", "Upload CV", "Preferences", "Job Alerts"];
+const STEP_LABELS = ["Welcome", "Profile", "Add CV", "Preferences", "Job Alerts"];
 
 export default function GuidedOnboarding() {
   const { user } = useUser();
@@ -57,10 +57,9 @@ function OnboardingForm({ userId, refreshUser }: { userId: string; refreshUser: 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const requestPending = useRef(false);
-  const uploadedFile = useRef<File | null>(null);
+  const savedCvText = useRef<string | null>(null);
   const prefsSkipped = useRef(false);
-  const [file, setFile] = useState<File | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
+  const [cvText, setCvText] = useState("");
 
   const [profile, setProfile] = useState<ProfileData>({
     headline: "",
@@ -142,19 +141,19 @@ function OnboardingForm({ userId, refreshUser }: { userId: string; refreshUser: 
     }
 
     if (currentStep === 2) {
-      if (!file || uploadedFile.current === file) { goToStep(3); return; }
+      const text = cvText.trim();
+      if (!text || savedCvText.current === text) { goToStep(3); return; }
+      if (text.length < 150) {
+        setStepError("Paste more of your CV, including your skills and recent experience.");
+        return;
+      }
       await runSave(async () => {
-        // Raw binary (not multipart) avoids the iOS FormData parse bug.
         await saveOnboardingRequest("/api/upload", {
           method: "POST",
-          headers: {
-            "Content-Type": file.type || "application/octet-stream",
-            "x-file-name": encodeURIComponent(file.name),
-            "x-file-type": file.type,
-          },
-          body: file,
-        }, "Could not upload your CV.");
-        uploadedFile.current = file;
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        }, "Could not save your CV.");
+        savedCvText.current = text;
         goToStep(3);
       });
       return;
@@ -167,28 +166,6 @@ function OnboardingForm({ userId, refreshUser }: { userId: string; refreshUser: 
       return;
     }
     await runSave(() => completeOnboarding(false));
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    if (f.size > 10 * 1024 * 1024) { toast.error("File too large. Max 10 MB."); return; }
-    setStepError(null);
-    setFile(f);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    if (requestPending.current) return;
-    const f = e.dataTransfer.files?.[0];
-    if (!f) return;
-    if (!f.type.includes("pdf") && !f.name.match(/\.(docx?|pdf)$/i)) {
-      toast.error("Please upload a PDF or Word document"); return;
-    }
-    if (f.size > 10 * 1024 * 1024) { toast.error("File too large. Max 10 MB."); return; }
-    setStepError(null);
-    setFile(f);
   };
 
   const toggleChip = <T extends string>(list: T[], item: T): T[] =>
@@ -362,7 +339,7 @@ function OnboardingForm({ userId, refreshUser }: { userId: string; refreshUser: 
               </div>
             )}
 
-            {/* Step 2: Upload CV */}
+            {/* Step 2: Paste CV */}
             {currentStep === 2 && (
               <div className="space-y-5 animate-fade-up">
                 <div className="text-center mb-6">
@@ -371,53 +348,31 @@ function OnboardingForm({ userId, refreshUser }: { userId: string; refreshUser: 
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d={STEP_ICONS[2]} />
                     </svg>
                   </div>
-                  <h2 className="text-xl font-bold text-white mb-1">Upload your CV</h2>
-                  <p className="text-sm text-zinc-500">We&apos;ll analyze it and match you with better jobs</p>
+                  <h2 className="text-xl font-bold text-white mb-1">Paste your CV</h2>
+                  <p className="text-sm text-zinc-500">Add your skills and experience to get more relevant job matches.</p>
                 </div>
 
-                <div
-                  onDrop={handleDrop}
-                  onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-                  onDragLeave={() => setIsDragging(false)}
-                  className={`rounded-2xl border-2 border-dashed p-10 text-center transition-all ${
-                    isDragging ? "border-purple-500/60 bg-purple-500/5" :
-                    file ? "border-green-500/40 bg-green-500/5" :
-                    "border-white/[0.08] hover:border-white/20"
-                  }`}
-                >
-                  {file ? (
-                    <div className="space-y-3">
-                      <div className="h-12 w-12 rounded-xl bg-green-500/20 border border-green-500/30 flex items-center justify-center mx-auto">
-                        <svg className="h-6 w-6 text-green-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                      </div>
-                      <p className="text-sm font-medium text-white">{file.name}</p>
-                      <p className="mono text-xs text-zinc-500">{(file.size / 1024 / 1024).toFixed(2)} MB</p>
-                      <button onClick={() => { setStepError(null); setFile(null); }} className="mono text-xs text-red-400/60 hover:text-red-400 transition-colors">
-                        Remove
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="h-12 w-12 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center mx-auto mb-4">
-                        <svg className="h-6 w-6 text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                        </svg>
-                      </div>
-                      <p className="text-sm text-zinc-300 mb-1">Drop your CV here</p>
-                      <p className="mono text-xs text-zinc-600 mb-4">PDF · DOC · DOCX · max 10 MB</p>
-                      <input type="file" accept=".pdf,.doc,.docx" onChange={handleFileChange} className="hidden" id="cv-onboarding" />
-                      <label htmlFor="cv-onboarding" className="agent-button cursor-pointer">
-                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-                        </svg>
-                        Browse files
-                      </label>
-                    </>
-                  )}
+                <div className="space-y-2">
+                  <label htmlFor="cv-onboarding-text" className="block text-sm font-medium text-zinc-200">
+                    CV text
+                  </label>
+                  <textarea
+                    id="cv-onboarding-text"
+                    value={cvText}
+                    onChange={(event) => {
+                      setCvText(event.target.value);
+                      if (stepError) setStepError(null);
+                    }}
+                    aria-describedby={stepError ? "cv-onboarding-help onboarding-step-error" : "cv-onboarding-help"}
+                    aria-invalid={Boolean(stepError)}
+                    rows={7}
+                    placeholder="Paste your skills, recent experience, and education"
+                    className="w-full resize-y rounded-xl border border-white/10 bg-black/30 px-3 py-3 text-base text-white placeholder:text-zinc-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-400"
+                  />
+                  <p id="cv-onboarding-help" className="text-sm text-zinc-400">
+                    File uploads are paused. Paste text from your document, or skip and add it later from CVs.
+                  </p>
                 </div>
-                <p className="text-center mono text-xs text-zinc-600">You can always upload from the CVs page later</p>
               </div>
             )}
 
@@ -558,7 +513,7 @@ function OnboardingForm({ userId, refreshUser }: { userId: string; refreshUser: 
             )}
           </fieldset>
           {stepError && (
-            <p role="alert" className="mx-8 mb-4 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-sm text-amber-200">
+            <p id="onboarding-step-error" role="alert" className="mx-8 mb-4 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-sm text-amber-200">
               {stepError}
             </p>
           )}
@@ -605,7 +560,7 @@ function OnboardingForm({ userId, refreshUser }: { userId: string; refreshUser: 
                   </>
                 ) : (
                   <>
-                    Next
+                    {currentStep === 2 && cvText.trim() && savedCvText.current !== cvText.trim() ? "Save CV and continue" : "Next"}
                     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
                     </svg>
