@@ -57,7 +57,7 @@ export default function CVUpload({ onUploadSuccess, onAnalysisStart }: CVUploadP
   const [dragging, setDragging] = useState(false);
   const [selectedFileName, setSelectedFileName] = useState("");
   const [selectedFileSize, setSelectedFileSize] = useState("");
-  const [mode, setMode] = useState<"file" | "paste">("file");
+  const [mode, setMode] = useState<"file" | "paste">("paste");
   const [pasteText, setPasteText] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isUploadingRef = useRef(false);
@@ -233,6 +233,9 @@ export default function CVUpload({ onUploadSuccess, onAnalysisStart }: CVUploadP
 
   return (
     <div className="space-y-4">
+      <p className="text-xs text-zinc-400" role="status">
+        File uploads are temporarily paused. You can still paste your CV below.
+      </p>
       {/* Mode tabs */}
       <div className="flex gap-1 rounded-xl bg-white/[0.04] border border-white/[0.06] p-1">
         {(
@@ -244,8 +247,9 @@ export default function CVUpload({ onUploadSuccess, onAnalysisStart }: CVUploadP
           <button
             key={t.id}
             type="button"
+            disabled={t.id === "file"}
             onClick={() => { setMode(t.id); setError(""); }}
-            className={`flex-1 rounded-lg px-3 py-2 mono text-xs font-medium transition-all ${
+            className={`flex-1 rounded-lg px-3 py-2 mono text-xs font-medium transition-all disabled:cursor-not-allowed disabled:opacity-40 ${
               mode === t.id ? "bg-white/10 text-white" : "text-zinc-500 hover:text-zinc-300"
             }`}
           >
