@@ -3,6 +3,8 @@ import { Resend } from "resend";
 import { isValidCronSecret } from "@/lib/validation";
 import { readEnv, getEmailFrom } from "@/lib/env";
 import { sendSms, isMoolreSmsConfigured } from "@/lib/moolre";
+import { detectSeniority, getCountry, jobApplicationHref, jobMatchesAlertScope } from "@/lib/jobs-utils";
+import { asGhanaEmployerAlertJob, shouldLoadGhanaEmployerJobs } from "@/lib/employer-alert-jobs";
 
 const resendApiKey = readEnv("RESEND_API_KEY");
 const resend = resendApiKey ? new Resend(resendApiKey) : null;
@@ -11,9 +13,8 @@ const PROVIDER_TIMEOUT_MS = 6_000;
 
 // Adzuna has no GH/NG/KE markets (their API returns 404 for those codes —
 // see the same note in /api/jobs). ZA is the only African country Adzuna
-// serves, so it's the only one we query; Ghana-focused alerts rely on
-// Remotive (remote roles) until the alert pipeline shares the main
-// aggregator with Greenhouse/Ashby/Workable/Jobberman.
+// serves, so it's the only one we query. Ghana-focused alerts also use
+// approved local employer postings and eligible Remotive roles.
 const ADZUNA_COUNTRIES = [
   { name: "South Africa", code: "ZA", region: "Africa" },
 ];
@@ -39,6 +40,7 @@ interface JobAlert {
   applicationUrl: string;
   postedAt: Date;
   source: string;
+  seniorityLevel?: string;
 }
 
 interface AdzunaJob {
@@ -93,7 +95,7 @@ async function fetchJsonWithTimeout(
 
 function normalizeDate(dateStr: string): Date {
   const date = new Date(dateStr);
-  return isNaN(date.getTime()) ? new Date() : date;
+  return date;
 }
 
 async function fetchFromAdzuna(query: string, country: string): Promise<JobAlert[]> {
@@ -122,7 +124,7 @@ async function fetchFromAdzuna(query: string, country: string): Promise<JobAlert
       location: job.location?.display_name || "Not specified",
       workMode: "Not specified",
       applicationUrl: job.redirect_url || "#",
-      postedAt: normalizeDate(job.created || new Date().toISOString()),
+      postedAt: normalizeDate(job.created || ""),
       source: "Adzuna",
     }));
   } catch (error) {
@@ -146,7 +148,7 @@ async function fetchFromRemotive(query: string): Promise<JobAlert[]> {
       location: job.candidate_required_location || "Remote",
       workMode: "Remote",
       applicationUrl: job.url || "#",
-      postedAt: normalizeDate(job.publication_date || new Date().toISOString()),
+      postedAt: normalizeDate(job.publication_date || ""),
       source: "Remotive",
     }));
   } catch (error) {
@@ -159,10 +161,10 @@ async function fetchJobsForQuery(query: string, location?: string | null): Promi
   const allJobs: JobAlert[] = [];
 
   // Fetch only from the matched country (or all countries if no location match)
-  const matchedCountry = location
-    ? ADZUNA_COUNTRIES.find((c) => location.toLowerCase().includes(c.name.toLowerCase()))
-    : null;
-  const countriesToSearch = matchedCountry ? [matchedCountry] : ADZUNA_COUNTRIES;
+  const market = getCountry("", location);
+  const countriesToSearch = market === "GLOBAL"
+    ? ADZUNA_COUNTRIES
+    : ADZUNA_COUNTRIES.filter((country) => country.code === market);
 
   const [adzunaJobs, remotiveJobs] = await Promise.all([
     Promise.all(countriesToSearch.map((c) => fetchFromAdzuna(query, c.name))),
@@ -174,13 +176,7 @@ async function fetchJobsForQuery(query: string, location?: string | null): Promi
   }
   allJobs.push(...remotiveJobs);
 
-  const seen = new Set<string>();
-  return allJobs.filter((job) => {
-    const key = `${job.title.toLowerCase()}::${job.companyName.toLowerCase()}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  return allJobs;
 }
 
 function tokenizeSearchQuery(value: string): string[] {
@@ -220,8 +216,9 @@ function matchesJobAlert(search: string, job: JobAlert): boolean {
 }
 
 function getJobsWithinPeriod(jobs: JobAlert[], hoursBack: number): JobAlert[] {
-  const cutoff = new Date(Date.now() - hoursBack * 60 * 60 * 1000);
-  return jobs.filter((job) => job.postedAt >= cutoff);
+  const now = Date.now();
+  const cutoff = now - hoursBack * 60 * 60 * 1000;
+  return jobs.filter((job) => job.postedAt.getTime() >= cutoff && job.postedAt.getTime() <= now);
 }
 
 function renderEmailHtml(
@@ -330,6 +327,35 @@ export async function GET(request: NextRequest) {
       orderBy: [{ createdAt: "asc" }],
     });
 
+    // Read the existing employer feed once, and only if a due alert can use it.
+    // No external provider credentials or per-search calls are introduced.
+    let ghanaEmployerJobs: Promise<JobAlert[]> | undefined;
+    const getGhanaEmployerJobs = () => (ghanaEmployerJobs ??= prisma.job.findMany({
+      where: {
+        externalSource: "employer",
+        status: "active",
+        country: "GH",
+        postedAt: { gte: new Date(now.getTime() - 7 * 86_400_000), lte: now },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      orderBy: [{ postedAt: "desc" }, { id: "asc" }],
+      take: 200,
+      select: {
+        id: true,
+        title: true,
+        companyName: true,
+        location: true,
+        workMode: true,
+        seniorityLevel: true,
+        postedAt: true,
+        applicationUrl: true,
+      },
+    }).then((rows) => rows.map(asGhanaEmployerAlertJob).filter((row): row is NonNullable<typeof row> => row !== null))
+      .catch((error) => {
+        console.error("Alerts cron failed to read local employer postings:", error);
+        return [];
+      }));
+
     let emailsSent = 0;
     let smsSent = 0;
     let searchesChecked = 0;
@@ -348,12 +374,30 @@ export async function GET(request: NextRequest) {
       }
 
       try {
-        const jobs = await fetchJobsForQuery(search.searchQuery, search.location);
-        const recentJobs = getJobsWithinPeriod(jobs, frequencyHours);
+        const [providerJobs, localJobs] = await Promise.all([
+          fetchJobsForQuery(search.searchQuery, search.location),
+          shouldLoadGhanaEmployerJobs(search) ? getGhanaEmployerJobs() : Promise.resolve([]),
+        ]);
+        const recentJobs = getJobsWithinPeriod([...providerJobs, ...localJobs], frequencyHours);
 
         if (recentJobs.length === 0) continue;
 
-        const matchedJobs = recentJobs.filter((job) => matchesJobAlert(search.searchQuery, job));
+        const matchKeys = new Set<string>();
+        const matchedJobs = recentJobs
+          .filter((job) => matchesJobAlert(search.searchQuery, job) && jobApplicationHref(job.applicationUrl) &&
+            jobMatchesAlertScope({
+              ...job,
+              country: getCountry(job.source.toLowerCase(), job.location),
+              postedAt: job.postedAt.toISOString(),
+              seniorityLevel: job.seniorityLevel || detectSeniority(job.title),
+            }, search))
+          .sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime())
+          .filter((job) => {
+            const key = `${job.title.trim().toLowerCase()}::${job.companyName.trim().toLowerCase()}`;
+            if (matchKeys.has(key)) return false;
+            matchKeys.add(key);
+            return true;
+          });
 
         if (matchedJobs.length === 0) continue;
 
@@ -364,12 +408,13 @@ export async function GET(request: NextRequest) {
 
         if (resend) {
           try {
-            await resend.emails.send({
+            const email = await resend.emails.send({
               from: getEmailFrom(),
               to: search.user.email,
               subject: `New jobs matching "${search.searchQuery}" (${matchedJobs.length})`,
               html: renderEmailHtml(search, matchedJobs, baseUrl),
             });
+            if (email.error) throw new Error(`Alert delivery rejected: ${email.error.name}`);
             emailsSent++;
             delivered = true;
           } catch (emailError) {

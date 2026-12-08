@@ -33,8 +33,7 @@ export async function POST(request: NextRequest) {
 
     if (existing) {
       return NextResponse.json(
-        { error: "Already applied to this job", application: existing },
-        { status: 400 },
+        { application: existing, alreadyTracked: true },
       );
     }
 

@@ -19,6 +19,8 @@ export interface FilterableJob {
   seniorityLevel: string;
   employmentType?: string;
   postedAt?: string;
+  expiresAt?: string;
+  isSaved?: boolean;
   description?: string;
   requirements?: string;
 }
@@ -281,15 +283,15 @@ export function isWorldwideLocation(location: unknown): boolean {
   return tokens.length > 0 && tokens.every((t) => WORLDWIDE_LOCATION_TOKENS.has(t));
 }
 
-function looksLikeSpecificPlace(location: unknown): boolean {
-  const loc = normalizeLoc(location);
-  if (!loc || isWorldwideLocation(loc)) return false;
-  if (loc.includes(",")) return true;
-  return loc.split(/\s+/).filter(Boolean).length >= 2;
-}
-
 export function getCountry(source: string, location: unknown): string {
   const loc = normalizeLoc(location);
+  // Short codes are common in provider location fields. Only interpret
+  // them in a location label, not in prose such as "come work with us".
+  const compactLocation = loc.replace(/\b(remote|only|based)\b/g, "").replace(/^[\s(),/–-]+|[\s(),/–-]+$/g, "");
+  if (/^(us|u\.s(?:\.)?)$/.test(compactLocation)) return "US";
+  if (["gh", "ng", "ke", "za", "ca", "au", "gb", "in", "eu"].includes(compactLocation)) {
+    return compactLocation.toUpperCase();
+  }
 
   if (locHasAny(loc, GH_LOCATION_NEEDLES)) return "GH";
   if (locHasAny(loc, NG_LOCATION_NEEDLES) || loc.includes("aba,")) return "NG";
@@ -355,6 +357,7 @@ export function jobsListHref(opts: {
   location?: string | null;
   country?: string | null;
   workMode?: string | null;
+  seniority?: string | null;
 }): string {
   const params = new URLSearchParams();
   const search = (opts.search || "").trim();
@@ -367,6 +370,13 @@ export function jobsListHref(opts: {
       : "") ||
     countryNameToCode(opts.location);
   if (country) params.set("country", country);
+  const location = (opts.location || "").trim();
+  const isCityOrRegion = location && normalizeLoc(location) !== normalizeLoc(opts.country) &&
+    (location.includes(",") || !countryNameToCode(location) && !isWorldwideLocation(location) &&
+      !["ghana", "nigeria", "kenya", "south africa", "united states", "united kingdom", "canada", "australia", "india"].includes(normalizeLoc(location)));
+  if (isCityOrRegion) params.set("location", location);
+  const seniority = (opts.seniority || "").trim();
+  if (seniority) params.set("seniority", seniority);
   const wm = (opts.workMode || "").trim();
   if (wm) params.set("workMode", wm);
   const qs = params.toString();
@@ -480,8 +490,8 @@ export function pinnedCountryCode(job: FilterableJob): string | null {
   if (stored && stored !== "GLOBAL" && stored !== "REMOTE" && stored !== "AF") return stored;
 
   if (isWorldwideLocation(job.location)) return null;
-  if (looksLikeSpecificPlace(job.location)) return "UNKNOWN";
-  return null;
+  // Do not treat an unmapped country or one-word city as worldwide.
+  return "UNKNOWN";
 }
 
 /**
@@ -507,7 +517,8 @@ export function jobMatchesCountry(job: FilterableJob, country: string): boolean 
   // different specific country (cached GLOBAL/GH on a Hyderabad office).
   const locationContradicts =
     locCountry !== "GLOBAL" && locCountry !== "AF" && locCountry !== country;
-  if (job.country === country && !locationContradicts) return true;
+  if (job.country === country && !locationContradicts &&
+      (!isRemoteWork(job) || pinnedCountryCode(job) === country)) return true;
 
   if (AFRICAN_MARKET_CODES.has(country)) {
     // Bare "Africa" / West Africa — not "Africa, PA" (already US) and not EMEA.
@@ -531,9 +542,51 @@ function isHomeCountryJob(job: FilterableJob, homeCountry: string): boolean {
   );
 }
 
+export function normalizeJobDate(value: unknown): string {
+  if (typeof value !== "string" && typeof value !== "number") return "";
+  if (String(value).trim().length < 4) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
 function postedTimeMs(job: { postedAt?: string }): number {
-  const t = new Date(job.postedAt || 0).getTime();
-  return Number.isNaN(t) ? 0 : t;
+  return Date.parse(job.postedAt || "") || 0;
+}
+
+export function jobApplicationHref(raw: string | null | undefined): string | null {
+  try {
+    const url = new URL(raw?.trim() || "");
+    if (url.protocol === "https:" || url.protocol === "http:" || url.protocol === "mailto:") return url.href;
+  } catch { /* no original application link */ }
+  return null;
+}
+
+export function jobMatchesAlertScope(
+  job: FilterableJob,
+  scope: { location?: string | null; workMode?: string | null; seniority?: string | null },
+): boolean {
+  if (scope.workMode && asPlainText(job.workMode).toLowerCase() !== scope.workMode.toLowerCase()) return false;
+  if (scope.seniority && job.seniorityLevel !== scope.seniority) return false;
+  const location = normalizeLoc(scope.location);
+  if (!location) return true;
+  const country = countryNameToCode(location) || getCountry("", location);
+  const terms = location.split(",").map((t) => t.trim()).filter(Boolean);
+  const regionLocation = ["ghana", "nigeria", "kenya", "south africa", "united states", "united kingdom", "canada", "australia", "india"].includes(location);
+  if (country !== "GLOBAL" && (countryNameToCode(location) || regionLocation)) {
+    return jobMatchesCountry(job, country);
+  }
+  return terms.every((term) => normalizeLoc(job.location).includes(term));
+}
+
+export function jobAlertHref(job: { title: string; location?: string | null; country?: string | null; workMode?: string | null }): string {
+  const params = new URLSearchParams({ role: job.title.trim().slice(0, 120) });
+  const market = countryNameToCode(job.country);
+  const location = job.workMode === "Remote" && market && market !== "REMOTE"
+    ? market
+    : job.location?.trim();
+  if (location && !isWorldwideLocation(location)) params.set("location", location.slice(0, 100));
+  if (job.workMode && ["Remote", "Hybrid", "On-site"].includes(job.workMode)) params.set("workMode", job.workMode);
+  return `/alerts?${params.toString()}`;
 }
 
 function sortByRoleThenHomeThenTime<T extends FilterableJob>(
@@ -584,7 +637,7 @@ export function interleaveHomeAndRemote<T extends FilterableJob>(
   }
 
   if (!desiredRole.trim()) {
-    return interleaveOneHomeTwoRest(home, rest);
+    return interleaveOneHomeTwoRest(home.sort((a, b) => postedTimeMs(b) - postedTimeMs(a)), rest.sort((a, b) => postedTimeMs(b) - postedTimeMs(a)));
   }
 
   const relevant = sortByRoleThenHomeThenTime(
@@ -594,7 +647,7 @@ export function interleaveHomeAndRemote<T extends FilterableJob>(
   );
   const unrelatedHome: T[] = [];
   const unrelatedRest: T[] = [];
-  for (const job of jobs) {
+  for (const job of [...jobs].sort((a, b) => postedTimeMs(b) - postedTimeMs(a))) {
     if (roleRelevanceBoost(job, desiredRole) > 0) continue;
     if (isHomeCountryJob(job, homeCountry)) unrelatedHome.push(job);
     else unrelatedRest.push(job);
@@ -756,14 +809,13 @@ export function filterJobs<T extends FilterableJob>(
       if (!jobType.includes(filterType) && jobType !== "not specified") return false;
     }
 
-    if (filters.datePosted && filters.datePosted !== "" && job.postedAt) {
-      const postedMs = new Date(job.postedAt).getTime();
-      if (!isNaN(postedMs)) {
-        const hoursAgo = (nowMs - postedMs) / (1000 * 60 * 60);
-        if (filters.datePosted === "today" && hoursAgo > 24) return false;
-        if (filters.datePosted === "week" && hoursAgo > 168) return false;
-        if (filters.datePosted === "month" && hoursAgo > 720) return false;
-      }
+    const expiresAt = Date.parse(job.expiresAt || "");
+    if (Number.isFinite(expiresAt) && expiresAt <= nowMs) return false;
+
+    const freshnessHours = { today: 24, week: 168, month: 720 }[filters.datePosted || ""];
+    if (freshnessHours) {
+      const postedMs = postedTimeMs(job);
+      if (!postedMs || postedMs > nowMs || nowMs - postedMs > freshnessHours * 3_600_000) return false;
     }
 
     return true;
@@ -771,18 +823,35 @@ export function filterJobs<T extends FilterableJob>(
 }
 
 export function dedupeJobsByTitleAndCompany<T extends FilterableJob>(jobs: T[]): T[] {
-  const seen = new Set<string>();
+  const retained: T[] = [];
+  const groups = new Map<string, number[]>();
 
-  return jobs.filter((job) => {
-    const key = `${asPlainText(job.title).toLowerCase()}::${asPlainText(job.companyName).toLowerCase()}`;
-
-    if (seen.has(key)) {
-      return false;
+  for (const job of jobs) {
+    const key = `${asPlainText(job.title).toLowerCase().replace(/\s+/g, " ")}::${asPlainText(job.companyName).toLowerCase().replace(/\s+/g, " ")}`;
+    const pinned = pinnedCountryCode(job);
+    const candidateIndexes = groups.get(key) || [];
+    const duplicateAt = candidateIndexes.find((i) => {
+      const other = retained[i];
+      const otherPin = pinnedCountryCode(other);
+      // A duplicate from one aggregator often lacks the location of its
+      // original listing. But explicitly different countries coexist.
+      if (pinned === "UNKNOWN" || otherPin === "UNKNOWN") {
+        return normalizeLoc(job.location) === normalizeLoc(other.location);
+      }
+      return !pinned || !otherPin || pinned === otherPin;
+    });
+    if (duplicateAt === undefined) {
+      candidateIndexes.push(retained.push(job) - 1);
+      groups.set(key, candidateIndexes);
+      continue;
     }
-
-    seen.add(key);
-    return true;
-  });
+    const previous = retained[duplicateAt];
+    if ((job.isSaved && !previous.isSaved) ||
+        (Boolean(job.isSaved) === Boolean(previous.isSaved) && postedTimeMs(job) > postedTimeMs(previous))) {
+      retained[duplicateAt] = job;
+    }
+  }
+  return retained;
 }
 
 export function paginateJobs<T>(jobs: T[], page: number, pageSize = 20) {

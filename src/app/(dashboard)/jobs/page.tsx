@@ -351,10 +351,17 @@ export default function JobsPage() {
     [search, location, workMode, seniority, country, employmentType, datePosted, cursor, persistJobs, loadListCache, saveListCache],
   );
 
-  const syncJobsUrl = (nextSearch: string, nextCountry: string) => {
+  const syncJobsUrl = (
+    nextSearch: string,
+    nextCountry: string,
+    filters: { location?: string; workMode?: string; seniority?: string; employmentType?: string; datePosted?: string } = {},
+  ) => {
     const params = new URLSearchParams();
     if (nextSearch.trim()) params.set("search", nextSearch.trim());
     if (nextCountry) params.set("country", nextCountry);
+    for (const [key, value] of Object.entries({ location, workMode, seniority, employmentType, datePosted, ...filters })) {
+      if (value) params.set(key, value);
+    }
     const qs = params.toString();
     const href = qs ? `/jobs?${qs}` : "/jobs";
     window.history.replaceState(null, "", href);
@@ -370,13 +377,22 @@ export default function JobsPage() {
     const url = new URLSearchParams(window.location.search);
     const urlSearch = (url.get("search") || "").trim();
     const urlCountry = url.get("country") || "";
-    if (urlSearch) setSearch(urlSearch);
+    const location = url.get("location") || "";
+    const seniority = url.get("seniority") || "";
+    const employmentType = url.get("employmentType") || "";
+    const datePosted = url.get("datePosted") || "";
+    const filters = { location, seniority, employmentType, datePosted };
+    setSearch(urlSearch);
+    setLocation(location);
+    setSeniority(seniority);
+    setEmploymentType(employmentType);
+    setDatePosted(datePosted);
 
     const prefs = (clerkUser.publicMetadata?.onboardingJobPreferences ?? null) as
       | OnboardingJobPreferences
       | null;
-    const wm = prefs?.remoteOnly ? "Remote" : "";
-    if (wm) setWorkMode(wm);
+    const wm = url.get("workMode") || (prefs?.remoteOnly ? "Remote" : "");
+    setWorkMode(wm);
 
     fetch("/api/user/profile")
       .then((res) => (res.ok ? res.json() : null))
@@ -389,15 +405,17 @@ export default function JobsPage() {
         fetchJobs(true, {
           search: urlSearch,
           ...(ct ? { country: ct } : {}),
-          ...(wm ? { workMode: wm } : {}),
+          ...filters,
+          workMode: wm,
         });
-        if (ct || urlSearch) syncJobsUrl(urlSearch, ct);
+        syncJobsUrl(urlSearch, ct, { ...filters, workMode: wm });
       })
       .catch(() => {
         fetchJobs(true, {
           search: urlSearch,
           ...(urlCountry ? { country: urlCountry } : {}),
-          ...(wm ? { workMode: wm } : {}),
+          ...filters,
+          workMode: wm,
         });
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -489,6 +507,7 @@ export default function JobsPage() {
     setter(value);
     setCursor(null);
     if (field === "country") syncJobsUrl(search, value);
+    else syncJobsUrl(search, country, { [field]: value });
     fetchJobs(true, { [field]: value });
   };
 
@@ -501,7 +520,7 @@ export default function JobsPage() {
     setEmploymentType("");
     setDatePosted("");
     setCursor(null);
-    syncJobsUrl("", "");
+    syncJobsUrl("", "", { location: "", workMode: "", seniority: "", employmentType: "", datePosted: "" });
     fetchJobs(true, {
       search: "", location: "", workMode: "", seniority: "",
       country: "", employmentType: "", datePosted: "", cursor: null,
@@ -550,6 +569,7 @@ export default function JobsPage() {
     const date = new Date(dateString);
     const now = new Date();
     const diff = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24));
+    if (!Number.isFinite(diff) || diff < 0) return "Date not listed";
     if (diff === 0) return "Today";
     if (diff === 1) return "1d";
     if (diff < 7) return `${diff}d`;

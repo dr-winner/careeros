@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { clearLegacyFitPreview, FIT_PREVIEW_KEY, saveFitPreview } from "@/lib/fit-journey";
 import Link from "next/link";
 import { usePostHog } from "posthog-js/react";
 
@@ -37,6 +38,10 @@ export default function LeadMagnet() {
   const [error, setError] = useState("");
   const [result, setResult] = useState<PreviewResult | null>(null);
 
+  useEffect(() => {
+    try { clearLegacyFitPreview(localStorage); } catch { /* storage may be disabled */ }
+  }, []);
+
   const runPreview = async () => {
     if (cvText.trim().length < 150) {
       setError("Paste more of your CV — at least your skills and recent experience.");
@@ -59,21 +64,9 @@ export default function LeadMagnet() {
       setResult(data);
       setStep("result");
       posthog?.capture("fit_preview_completed", { fit_score: data.fitScore, missing_count: data.missingCount });
-      // Carry the moment through signup: the dashboard greets them with
-      // this score, and the CV they pasted prefills their account.
       try {
-        localStorage.setItem(
-          "careeros_preview",
-          JSON.stringify({
-            fitScore: data.fitScore,
-            verdict: data.verdict,
-            missingCount: data.missingCount,
-            cvText,
-            jobText: jobText.slice(0, 4000),
-            ts: Date.now(),
-          }),
-        );
-      } catch {}
+        saveFitPreview(sessionStorage, data.fitScore, data.missingCount);
+      } catch { /* browser storage may be disabled */ }
     } catch {
       setError("Something went wrong — please try again.");
     } finally {
@@ -173,6 +166,7 @@ export default function LeadMagnet() {
               <div className="flex flex-col items-center">
                 <ScoreRing score={result.fitScore} />
                 <h3 className="text-lg font-bold text-white mt-3">{result.verdict}</h3>
+                <p className="mt-1 text-xs text-zinc-400">Estimate based on your CV and this advert, not your chance of being hired.</p>
               </div>
 
               {result.matchedSkills.length > 0 && (
@@ -191,16 +185,12 @@ export default function LeadMagnet() {
               {result.missingCount > 0 && (
                 <div className="rounded-xl border border-amber-500/20 bg-amber-500/[0.05] p-4 text-left">
                   <p className="text-sm text-amber-300 font-semibold mb-1.5">
-                    🔒 {result.missingCount} requirement{result.missingCount !== 1 ? "s" : ""} you&apos;re missing
+                    {result.missingCount} requirement{result.missingCount !== 1 ? "s" : ""} not clearly evidenced
                   </p>
                   {result.teaser && (
                     <p className="text-xs text-zinc-400 leading-relaxed mb-3">{result.teaser}</p>
                   )}
-                  <div className="space-y-1.5 select-none" aria-hidden="true">
-                    {Array.from({ length: Math.min(3, result.missingCount) }).map((_, i) => (
-                      <div key={i} className="h-3.5 rounded bg-white/[0.05] blur-[3px]" style={{ width: `${85 - i * 18}%` }} />
-                    ))}
-                  </div>
+                  <p className="text-xs text-amber-300 mt-2">Next step: If you have relevant experience, add one CV bullet naming what you did and the result.</p>
                 </div>
               )}
 
@@ -208,11 +198,14 @@ export default function LeadMagnet() {
 
               <div className="space-y-3">
                 <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
-                  Your free account reveals every missing requirement for this job and gives you 3 AI credits a month — free forever. Premium adds the CV rewrite for each role.
+                  Create a free account to keep this score in this tab. Your CV and advert text aren’t carried over. Add your CV after signing up to run a full analysis using one of your three monthly AI credits.
                 </p>
                 <div className="flex items-center justify-center gap-3">
                   <button
-                    onClick={() => { setStep("job"); setResult(null); setJobText(""); setCvText(""); }}
+                    onClick={() => {
+                      setStep("job"); setResult(null); setJobText(""); setCvText("");
+                      try { sessionStorage.removeItem(FIT_PREVIEW_KEY); } catch {}
+                    }}
                     className="agent-button py-2.5 text-xs font-medium"
                   >
                     Try Another

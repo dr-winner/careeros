@@ -35,9 +35,17 @@ export default function AlertsPage() {
   });
 
   useEffect(() => {
-    if (userId) {
-      fetchSearches();
+    if (!userId) return;
+    const params = new URLSearchParams(window.location.search);
+    const role = (params.get("role") || "").trim().slice(0, 120);
+    if (role) {
+      const location = (params.get("location") || "").trim().slice(0, 100);
+      const mode = params.get("workMode") || "";
+      const workMode = ["Remote", "Hybrid", "On-site"].includes(mode) ? mode : "";
+      setFormData((previous) => ({ ...previous, name: role, searchQuery: role, location, workMode }));
+      setShowCreate(true);
     }
+    fetchSearches();
   }, [userId]);
 
   const fetchSearches = async () => {
@@ -305,6 +313,7 @@ export default function AlertsPage() {
                           search: search.searchQuery,
                           location: search.location,
                           workMode: search.workMode,
+                          seniority: search.seniority,
                         })}
                         className="agent-button text-xs px-2 py-1.5"
                       >

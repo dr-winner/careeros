@@ -1,5 +1,7 @@
 "use client";
 
+import { clearLegacyFitPreview, readFitPreview, type FitPreviewSummary } from "@/lib/fit-journey";
+
 import { useState, useEffect, useRef } from "react";
 import { useUser } from "@clerk/nextjs";
 import { useAuth } from "@clerk/nextjs";
@@ -67,30 +69,26 @@ export default function DashboardPage() {
     resetAt: string;
   } | null>(null);
   // Instant-check result carried over from the landing page, if any
-  const [previewCarry, setPreviewCarry] = useState<{
-    fitScore: number;
-    verdict: string;
-    missingCount: number;
-  } | null>(null);
+  const [previewCarry, setPreviewCarry] = useState<FitPreviewSummary | null>(null);
 
   useEffect(() => {
-    // Deferred to avoid sync setState in effect (and hydration mismatch)
     const t = setTimeout(() => {
-      try {
-        const raw = localStorage.getItem("careeros_preview");
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (typeof parsed.fitScore === "number") {
-          setPreviewCarry({
-            fitScore: parsed.fitScore,
-            verdict: String(parsed.verdict || ""),
-            missingCount: Number(parsed.missingCount) || 0,
-          });
-        }
-      } catch {}
+      try { clearLegacyFitPreview(localStorage); } catch {}
+      try { setPreviewCarry(userId ? readFitPreview(sessionStorage, Date.now(), userId) : null); } catch {
+        setPreviewCarry(null);
+      }
     }, 0);
     return () => clearTimeout(t);
-  }, []);
+  }, [userId]);
+
+  useEffect(() => {
+    if (!previewCarry) return;
+    const timeout = setTimeout(() => {
+      setPreviewCarry(null);
+      try { readFitPreview(sessionStorage, Date.now(), userId ?? undefined); } catch {}
+    }, Math.max(0, previewCarry.expiresAt - Date.now() + 1));
+    return () => clearTimeout(timeout);
+  }, [previewCarry, userId]);
 
   useEffect(() => {
     if (isLoaded && isUserLoaded && userId &&
@@ -408,24 +406,24 @@ export default function DashboardPage() {
         </div>
 
         {/* Instant-check carryover: greet with their score, close the loop */}
-        {previewCarry && analytics.resumeCount === 0 && (
+        {previewCarry && (
           <div className="animate-fade-up delay-100 rounded-2xl border border-cyan-500/25 bg-gradient-to-br from-cyan-500/[0.08] to-purple-500/[0.05] p-5">
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div>
                 <p className="mono text-xs text-cyan-400 uppercase tracking-widest mb-1">
-                  Your instant check: {previewCarry.fitScore}% · {previewCarry.verdict}
+                  Your instant check: {previewCarry.fitScore}% estimated fit
                 </p>
                 <p className="text-sm text-zinc-300">
                   {previewCarry.missingCount > 0
-                    ? `${previewCarry.missingCount} missing requirement${previewCarry.missingCount !== 1 ? "s" : ""} are waiting — add that CV to unlock the full breakdown.`
-                    : "Add that CV to your account to run full analyses on any job."}
+                    ? `${previewCarry.missingCount} requirement${previewCarry.missingCount !== 1 ? "s" : ""} not clearly shown in the preview. Add a CV to run a full analysis.`
+                    : "Your CV and advert weren’t saved from the instant check. Add a CV to analyse a job."}
                 </p>
               </div>
               <Link
                 href="/resumes"
                 className="agent-button-primary px-5 py-2.5 text-sm font-bold press-scale flex-shrink-0"
               >
-                Finish My Analysis →
+                Manage my CVs →
               </Link>
             </div>
           </div>

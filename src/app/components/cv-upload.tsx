@@ -51,33 +51,14 @@ function validateFile(file: File): string | null {
   return null;
 }
 
-// CV text saved by the anonymous landing-page fit check, if any —
-// offered as a one-tap prefill so the visitor's momentum carries over.
-function getPreviewCvText(): string {
-  if (typeof window === "undefined") return "";
-  try {
-    const raw = localStorage.getItem("careeros_preview");
-    if (!raw) return "";
-    const parsed = JSON.parse(raw) as { cvText?: string };
-    return typeof parsed.cvText === "string" ? parsed.cvText : "";
-  } catch {
-    return "";
-  }
-}
-
 export default function CVUpload({ onUploadSuccess, onAnalysisStart }: CVUploadProps) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   const [selectedFileName, setSelectedFileName] = useState("");
   const [selectedFileSize, setSelectedFileSize] = useState("");
-  // Paste is the default when the visitor already pasted a CV in the
-  // landing fit check — phones rarely have the CV as a file anyway.
-  const [mode, setMode] = useState<"file" | "paste">(() =>
-    getPreviewCvText() ? "paste" : "file",
-  );
+  const [mode, setMode] = useState<"file" | "paste">("file");
   const [pasteText, setPasteText] = useState("");
-  const previewCv = getPreviewCvText();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isUploadingRef = useRef(false);
   const posthog = usePostHog();
@@ -275,15 +256,6 @@ export default function CVUpload({ onUploadSuccess, onAnalysisStart }: CVUploadP
 
       {mode === "paste" && (
         <div className="space-y-3">
-          {previewCv && !pasteText && (
-            <button
-              type="button"
-              onClick={() => setPasteText(previewCv)}
-              className="w-full rounded-xl border border-cyan-500/25 bg-cyan-500/[0.06] px-4 py-3 text-left text-xs text-cyan-300 hover:bg-cyan-500/10 transition-all"
-            >
-              ⚡ Use the CV from your instant fit check — tap to fill it in
-            </button>
-          )}
           <textarea
             value={pasteText}
             onChange={(e) => { setPasteText(e.target.value); if (error) setError(""); }}

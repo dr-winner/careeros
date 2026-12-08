@@ -5,9 +5,10 @@ import { useParams } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { toast } from "sonner";
+import CvFitComparison from "@/components/cv-fit-comparison";
 import PaywallModal from "@/components/paywall-modal";
 import { useAnalytics } from "@/lib/analytics";
-import { JOBS_LIST_STORAGE_KEY, coerceFeedJob, asPlainText, asFiniteNumber, decodeHtmlEntities } from "@/lib/jobs-utils";
+import { JOBS_LIST_STORAGE_KEY, coerceFeedJob, asPlainText, asFiniteNumber, decodeHtmlEntities, jobAlertHref, jobApplicationHref } from "@/lib/jobs-utils";
 
 function stripHtml(html: unknown): string {
   return decodeHtmlEntities(asPlainText(html)).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
@@ -72,6 +73,7 @@ export default function JobDetailPage() {
     recommendation: string;
   } | null>(null);
   const savingRef = useRef(false);
+  const trackingRef = useRef(false);
 
   const jobId = useMemo(() => {
     if (!params?.id) return "";
@@ -252,19 +254,10 @@ export default function JobDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId]);
 
-  const handleApply = async () => {
-    if (!userId || !job || applying) return;
-
-    // Open company site immediately — don't make the user wait for the DB write
-    if (job.applicationUrl) {
-      const url = job.applicationUrl.startsWith("http://") || job.applicationUrl.startsWith("https://") || job.applicationUrl.startsWith("mailto:")
-        ? job.applicationUrl
-        : `https://${job.applicationUrl}`;
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
-
-    if (hasApplied) return; // already tracked, just open the URL
-
+  const applicationHref = jobApplicationHref(job?.applicationUrl);
+  const handleTrackApplication = async () => {
+    if (!userId || !job || hasApplied || trackingRef.current) return;
+    trackingRef.current = true;
     setApplying(true);
     try {
       const response = await fetch("/api/applications", {
@@ -282,7 +275,7 @@ export default function JobDetailPage() {
       if (response.ok) {
         setHasApplied(true);
         analytics.applicationTracked("Applied");
-        toast.success("Application tracked! Good luck! 🎯");
+        toast.success("Application tracked");
       } else {
         const data = await response.json();
         toast.error(data.error || "Failed to track application");
@@ -290,6 +283,7 @@ export default function JobDetailPage() {
     } catch {
       toast.error("Failed to track application");
     } finally {
+      trackingRef.current = false;
       setApplying(false);
     }
   };
@@ -616,6 +610,8 @@ export default function JobDetailPage() {
             <div className={`h-full rounded-full ${fitColor?.bar} transition-all duration-500`} style={{ width: `${fitScore}%` }} />
           </div>
 
+          <p className="mt-2 text-xs text-zinc-400">Estimate based on available evidence, not a probability of getting an interview or offer.</p>
+
           {lowConfidence && (
             <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2">
               <svg className="h-4 w-4 text-amber-400 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -630,7 +626,7 @@ export default function JobDetailPage() {
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             {matchedSkills.length > 0 && (
               <div>
-                <div className="text-xs text-zinc-500 mb-2 font-medium">Matched Skills</div>
+                <div className="text-xs text-zinc-500 mb-2 font-medium">Skills evidenced</div>
                 <div className="flex flex-wrap gap-1.5">
                   {matchedSkills.map((skill, i) => (
                     <span key={i} className="px-2 py-1 rounded text-xs bg-purple-500/20 text-purple-300 border border-purple-500/30">
@@ -642,7 +638,7 @@ export default function JobDetailPage() {
             )}
             {missingSkills.length > 0 && (
               <div>
-                <div className="text-xs text-zinc-500 mb-2 font-medium">Skills to Add</div>
+                <div className="text-xs text-zinc-500 mb-2 font-medium">Not clearly evidenced</div>
                 <div className="flex flex-wrap gap-1.5">
                   {missingSkills.map((skill, i) => (
                     <span key={i} className="px-2 py-1 rounded text-xs bg-zinc-800 text-zinc-400 border border-zinc-700">
@@ -654,6 +650,12 @@ export default function JobDetailPage() {
             )}
           </div>
 
+          <p className="mt-4 text-xs text-zinc-300">
+            <strong className="text-cyan-300">One next step: </strong>
+            {missingSkills[0]
+              ? `If you have experience with ${missingSkills[0]}, add one bullet describing what you did and the outcome. If not, treat it as a gap—don’t claim it.`
+              : "For a skill this role calls for, show one specific result or example in your CV."}
+          </p>
           <div className="mt-4 pt-4 border-t border-zinc-800/50 flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs text-zinc-500 whitespace-nowrap">
@@ -771,6 +773,10 @@ export default function JobDetailPage() {
         </div>
       )}
 
+      {userId && job && !needsDescription && stripHtml(job.description).length >= 80 && (
+        <CvFitComparison key={job.id} advert={stripHtml(job.description)} />
+      )}
+
       {aiNarrative && (
         <div className="agent-card p-5 animate-fade-up border-cyan-500/20">
           <div className="flex items-center gap-2 mb-3">
@@ -845,48 +851,34 @@ export default function JobDetailPage() {
       </div>
 
       <div className="agent-card p-6 animate-fade-up">
-        <div className="flex gap-3">
-          <button
-            onClick={handleApply}
-            disabled={applying}
-            className={`flex-1 text-center justify-center ${hasApplied ? "agent-button" : "agent-button-primary"}`}
-          >
-            {applying ? (
-              <>
-                <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-                </svg>
-                Opening…
-              </>
-            ) : hasApplied ? (
-              <>
-                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                </svg>
-                Applied — Open Again
-              </>
-            ) : (
-              <>
-                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                </svg>
-                Apply Now
-              </>
-            )}
-          </button>
-          {hasApplied && (
-            <Link href="/applications" className="agent-button px-4 justify-center">
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-              </svg>
-              View Tracker
-            </Link>
+        <div className="flex flex-wrap gap-3">
+          {applicationHref && (
+            <a
+              href={applicationHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="agent-button-primary justify-center"
+            >
+              Open original posting <span aria-hidden="true">↗</span>
+            </a>
           )}
+          {hasApplied ? (
+            <Link href="/applications" className="agent-button justify-center">View application tracker</Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleTrackApplication()}
+              disabled={applying}
+              className="agent-button justify-center"
+            >
+              {applying ? "Saving…" : "Mark as applied"}
+            </button>
+          )}
+          <Link href={jobAlertHref(job)} className="agent-button justify-center">Alert for similar jobs</Link>
         </div>
         {!hasApplied && (
-          <p className="text-xs text-zinc-600 text-center mt-2">
-            Opens the company site and tracks your application automatically.
+          <p className="text-xs text-zinc-400 mt-3">
+            Apply on the employer’s site, then mark this job as applied. Opening it alone does not create a tracker entry.
           </p>
         )}
       </div>

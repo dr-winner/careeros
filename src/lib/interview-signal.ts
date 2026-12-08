@@ -40,7 +40,9 @@ function memoryStore(): Map<string, MemoryBucket> {
 }
 
 function redisKey(roomCode: string): string {
-  return `interview:sig:${roomCode.toUpperCase()}`;
+  // Separate from the legacy JSON-string key; a running legacy pilot should
+  // start fresh rooms when switching to this list format.
+  return `interview:sig:v2:${roomCode}`;
 }
 
 export function isSignalType(value: string): value is SignalType {
@@ -68,8 +70,26 @@ export function parseIncomingSignal(body: unknown): { peerId: string; type: Sign
   return { peerId, type, payload };
 }
 
-function nextSeq(signals: InterviewSignal[]): number {
-  return (signals[signals.length - 1]?.seq ?? 0) + 1;
+// Allocate the cursor and append as one Redis operation. Computing the
+// cursor in the caller (or using INCR and RPUSH in separate requests) can
+// lose a signal or append it after a newer cursor has already been read.
+const APPEND_SIGNAL = `
+local last = redis.call("LINDEX", KEYS[1], -1)
+local previous = last and tonumber(string.match(last, '^{"seq":(%d+),')) or 0
+local seq = math.max(tonumber(ARGV[2]), previous + 1)
+local row = '{"seq":' .. string.format('%.0f', seq) .. ',' .. string.sub(ARGV[1], 2)
+redis.call("RPUSH", KEYS[1], row)
+redis.call("LTRIM", KEYS[1], -tonumber(ARGV[3]), -1)
+redis.call("EXPIRE", KEYS[1], tonumber(ARGV[4]))
+return seq
+`;
+
+function getSharedRedis(): Redis | null {
+  const redis = getRedis();
+  if (!redis && (process.env.VERCEL === "1" || process.env.NODE_ENV === "production")) {
+    throw new Error("Shared Redis is required for deployed interview signaling.");
+  }
+  return redis;
 }
 
 export async function appendInterviewSignal(
@@ -77,66 +97,51 @@ export async function appendInterviewSignal(
   input: { peerId: string; type: SignalType; payload: unknown },
 ): Promise<InterviewSignal> {
   const code = roomCode.toUpperCase();
-  const existing = await readSignalList(code);
-  const next: InterviewSignal = {
-    seq: nextSeq(existing),
-    peerId: input.peerId,
-    type: input.type,
-    payload: input.payload,
-    ts: Date.now(),
-  };
-  const signals = [...existing, next];
-  while (signals.length > SIGNAL_MAX) signals.shift();
-  await writeSignalList(code, signals);
+  const row = { peerId: input.peerId, type: input.type, payload: input.payload ?? null, ts: Date.now() };
+  const redis = getSharedRedis();
+  if (redis) {
+    const args = [JSON.stringify(row), row.ts, SIGNAL_MAX, SIGNAL_TTL_SEC];
+    const seq = await redis.eval<typeof args, number>(APPEND_SIGNAL, [redisKey(code)], args);
+    if (!Number.isSafeInteger(seq) || seq < 1) throw new Error("Interview signal was not acknowledged.");
+    return { ...row, seq };
+  }
+
+  // Local only. The read, append and trim complete synchronously, so two
+  // pending promises cannot overwrite each other's changes.
+  const store = memoryStore();
+  const bucket = store.get(code);
+  const signals = bucket && bucket.expiresAt > row.ts ? bucket.signals : [];
+  const seq = Math.max(row.ts, (signals.at(-1)?.seq ?? 0) + 1);
+  const next = { ...row, seq };
+  store.set(code, {
+    signals: [...signals, next].slice(-SIGNAL_MAX),
+    expiresAt: row.ts + SIGNAL_TTL_SEC * 1000,
+  });
   return next;
 }
 
 export async function listInterviewSignals(roomCode: string, afterSeq = 0): Promise<InterviewSignal[]> {
-  const signals = await readSignalList(roomCode.toUpperCase());
-  return signals.filter((item) => item.seq > afterSeq);
-}
-
-async function readSignalList(code: string): Promise<InterviewSignal[]> {
-  const redis = getRedis();
+  const code = roomCode.toUpperCase();
+  const redis = getSharedRedis();
   if (redis) {
-    try {
-      const raw = await redis.get<InterviewSignal[] | string>(redisKey(code));
-      const parsed = parseSignalList(raw);
-      if (parsed) return parsed;
-    } catch (error) {
-      console.error("Interview signal Redis read failed:", error);
-    }
+    const rows = await redis.lrange<unknown>(redisKey(code), 0, -1);
+    return rows.map(parseStoredSignal).filter((item): item is InterviewSignal => !!item && item.seq > afterSeq);
   }
-
   const bucket = memoryStore().get(code);
-  if (!bucket || bucket.expiresAt <= Date.now()) return [];
-  return bucket.signals.slice();
+  return bucket && bucket.expiresAt > Date.now()
+    ? bucket.signals.filter((item) => item.seq > afterSeq)
+    : [];
 }
 
-async function writeSignalList(code: string, signals: InterviewSignal[]): Promise<void> {
-  const redis = getRedis();
-  if (redis) {
+function parseStoredSignal(value: unknown): InterviewSignal | null {
+  if (typeof value === "string") {
     try {
-      await redis.set(redisKey(code), signals, { ex: SIGNAL_TTL_SEC });
-      return;
-    } catch (error) {
-      console.error("Interview signal Redis write failed:", error);
-    }
-  }
-  memoryStore().set(code, { signals, expiresAt: Date.now() + SIGNAL_TTL_SEC * 1000 });
-}
-
-function parseSignalList(raw: unknown): InterviewSignal[] | null {
-  if (raw == null) return null;
-  if (typeof raw === "string") {
-    try {
-      return parseSignalList(JSON.parse(raw));
+      return asSignal(JSON.parse(value));
     } catch {
       return null;
     }
   }
-  if (!Array.isArray(raw)) return null;
-  return raw.map(asSignal).filter((item): item is InterviewSignal => item != null);
+  return asSignal(value);
 }
 
 function asSignal(value: unknown): InterviewSignal | null {
