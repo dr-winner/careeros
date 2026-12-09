@@ -208,7 +208,7 @@ export default function CVsPage() {
   };
 
   const createRoleVersion = async (role: string) => {
-    if (!selectedCV?.parsedText) { toast.error("Upload a CV first"); return; }
+    if (!selectedCV?.parsedText) { toast.error("Add your CV text first"); return; }
     if (!isPremium) { toast.success("Please upgrade to create role-specific versions"); return; }
     if (tailoringForJob) return;
     setTailoringForJob(true);
@@ -228,7 +228,7 @@ export default function CVsPage() {
   };
 
   const regenerateCV = async () => {
-    if (!selectedCV?.parsedText) { toast.error("Upload a CV first"); return; }
+    if (!selectedCV?.parsedText) { toast.error("Add your CV text first"); return; }
     if (!isPremium) { toast.error("Upgrade to Premium to regenerate your CV"); return; }
     if (regenerating) return;
     setRegenerating(true);
@@ -276,7 +276,7 @@ export default function CVsPage() {
           <div>
             <h1 className="text-2xl font-bold gradient-text font-display">CVs &amp; Letters</h1>
             <p className="text-sm text-zinc-500 mt-0.5">
-              {cvs.length === 0 ? "No CVs uploaded yet" : `${cvs.length} CV${cvs.length !== 1 ? "s" : ""} · ${selectedCV?.skills.length ?? 0} skills detected`}
+              {cvs.length === 0 ? "No CVs added yet" : `${cvs.length} CV${cvs.length !== 1 ? "s" : ""} · ${selectedCV?.skills.length ?? 0} skills detected`}
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -300,8 +300,8 @@ export default function CVsPage() {
                   </>
                 ) : (
                   <>
-                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-                    Upload CV
+                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6M8 3h6l5 5v11a2 2 0 01-2 2H8a2 2 0 01-2-2V5a2 2 0 012-2z" /></svg>
+                    Add CV text
                   </>
                 )}
               </button>
@@ -312,18 +312,18 @@ export default function CVsPage() {
         {/* ── CVs ── */}
         {(
           <>
-            {/* Upload zone */}
+            {/* Add CV text */}
             {showUpload && (
               <div className="animate-fade-up agent-card p-6">
                 <div className="flex items-center gap-3 mb-5">
                   <div className="h-9 w-9 rounded-xl bg-purple-500/20 flex items-center justify-center">
                     <svg className="h-5 w-5 text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6M8 3h6l5 5v11a2 2 0 01-2 2H8a2 2 0 01-2-2V5a2 2 0 012-2z" />
                     </svg>
                   </div>
                   <div>
-                    <h2 className="text-sm font-bold text-white">Upload your CV</h2>
-                    <p className="mono text-xs text-zinc-500">PDF format · Max 10MB</p>
+                    <h2 className="text-sm font-bold text-white">Add CV text</h2>
+                    <p className="mono text-xs text-zinc-500">Paste text from a CV. File uploads are paused.</p>
                   </div>
                 </div>
                 <CVUpload onUploadSuccess={handleUploadSuccess} onAnalysisStart={handleAnalysisStart} />
@@ -389,15 +389,15 @@ export default function CVsPage() {
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                   </svg>
                 </div>
-                <h3 className="text-xl font-bold text-white mb-2">Upload your CV</h3>
+                <h3 className="text-xl font-bold text-white mb-2">Add your first CV</h3>
                 <p className="text-sm text-zinc-500 max-w-sm mx-auto mb-6">
-                  Get a CV score, skill analysis, and AI-powered job fit matching as soon as you upload.
+                  Paste your CV text to get a CV score, skill analysis, and job fit matching.
                 </p>
                 <button onClick={() => setShowUpload(true)} className="agent-button-primary press-scale">
                   <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6M8 3h6l5 5v11a2 2 0 01-2 2H8a2 2 0 01-2-2V5a2 2 0 012-2z" />
                   </svg>
-                  Upload your first CV
+                  Add CV text
                 </button>
               </div>
             ) : (
@@ -420,7 +420,7 @@ export default function CVsPage() {
                       </p>
                       {roleGap && profile?.desiredRole && (
                         <p className="mono text-[11px] text-amber-400/90 mt-2 max-w-sm text-center leading-relaxed">
-                          Completeness is not a {profile.desiredRole} fit score. Align this file with that role or upload a version named for it.
+                          Completeness is not a {profile.desiredRole} fit score. Tailor this CV to that role or add a version named for it.
                         </p>
                       )}
                     </div>
