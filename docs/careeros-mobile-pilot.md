@@ -38,13 +38,13 @@ Hi! I’m testing CareerOS, a tool for people applying for jobs. Would you spend
 
 Never run this against production or with an existing customer's session. Verify that the Preview uses an isolated Clerk test instance and database. Prepare a fresh disposable user with no completed onboarding; keep the session file private and outside Git. First, manually check that completing sign-up from the fit result in the same tab lands on the dashboard with the summary. Then use a fresh test account to check that ordinary sign-up still opens setup. On both, verify paste save, a retry, and skip. Use the fictional text above and verify no file is written.
 
-A focused smoke test also checks the authenticated dashboard under a fresh session with a synthetic summary and reaches the CV form without writing a CV:
+The smoke test uses an existing disposable Preview session and a synthetic summary. It checks both CV entry points without submitting either form. It accepts only this branch's protected Preview URL, blocks browser write requests to the app, and disables test traces, screenshots, and video.
 
 ```sh
-CI=1 BASE_URL='https://your-candidate-preview.vercel.app' \
+CI=1 BASE_URL='https://careeros-git-fix-careeros-activation-pilot-dr-winners-projects.vercel.app' \
   CAREEROS_TEST_STORAGE_STATE='/safe/path/disposable-preview-session.json' \
   CAREEROS_REQUIRE_FIT_HANDOFF_SMOKE=1 \
-  npx playwright test e2e/fit-handoff-smoke.spec.ts --project=chromium
+  npx playwright test e2e/fit-handoff-smoke.spec.ts --project=chromium --project='Mobile Chrome'
 ```
 
 The smoke test does not complete OAuth, write a CV or validate provider isolation by itself. Record those checks separately before promoting the signed-in changes.
