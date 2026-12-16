@@ -38,6 +38,7 @@ describe("POST /api/fit-preview", () => {
       missingCount: 1,
       teaser: "Your biggest gap is Power BI.",
       edit: { target: "the weekly reporting bullet", rewrite: "Created weekly reports in Excel." },
+      suggestion: null,
     });
 
     const response = await POST(request("203.0.113.10"));

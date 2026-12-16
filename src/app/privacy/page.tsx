@@ -10,9 +10,16 @@ export default function PrivacyPage() {
     <div className="min-h-screen bg-[#0a0a0f] text-zinc-300 px-6 py-16 max-w-3xl mx-auto">
       <Link href="/" className="text-purple-400 text-sm hover:text-purple-300 mb-8 inline-block">← Back</Link>
       <h1 className="text-3xl font-bold text-white mb-2">Privacy Policy</h1>
-      <p className="text-zinc-500 text-sm mb-10">Last updated: September 2026</p>
+      <p className="text-zinc-500 text-sm mb-10">Last updated: 16 December 2026</p>
 
       <div className="space-y-8 text-sm leading-relaxed">
+        <section>
+          <h2 className="text-white font-semibold text-base mb-3">The free fit check</h2>
+          <p>On the home page and at the CV fit check you can paste a job advert and your CV without creating an account. We send that text to an AI company so it can compare the two. We try Groq first. If Groq does not return a usable answer, we send the same text to TokenRouter. If TokenRouter also fails, we send it to OpenAI. We stop at the first one that answers, so the later companies do not receive the text when an earlier one succeeds. This free check does not send your paste to Anthropic.</p>
+          <p className="mt-3">We do not save the advert or the CV in our database. The log line for this check records only the kind of error, not the words you pasted. The rate limit counts your IP address, not the text. This browser tab keeps the score and how many requirements were missing, for 30 minutes, so the next page can show that summary. The pasted words are not in that summary. When you open the page we also delete an older browser key that used to hold more of a previous preview.</p>
+          <p className="mt-3">If every AI company fails, the site can say the checker is down for about 10 minutes. For that we keep only the company name, the error type, and the HTTP status code, in the server&apos;s memory and in Upstash when that cache is configured. We do not keep the company&apos;s error message, and we do not send that message to our error monitor.</p>
+          <p className="mt-3">How long Groq, TokenRouter, or OpenAI keep a copy of what we send is decided by those companies and by the settings on our accounts with them. This app does not set a retention period, and it does not send a flag that asks them to delete the text immediately. From the code alone we cannot promise that they delete the paste straight away, or that they never use API inputs to train models.</p>
+        </section>
         <section>
           <h2 className="text-white font-semibold text-base mb-3">What we collect</h2>
           <p>When you create an account through Clerk we receive your name and email address. Inside CareerOS you may add a professional headline, experience summary, target role, country and phone number; upload CVs; save jobs; track applications; set up job alerts; and, if you use referrals, a mobile money number for payouts. We also record which features you use (for example that an analysis was run) so we can operate quotas and improve the product.</p>
@@ -30,7 +37,7 @@ export default function PrivacyPage() {
             <li><span className="text-zinc-300">Clerk</span> — authentication and account management.</li>
             <li><span className="text-zinc-300">Vercel</span> (hosting) and <span className="text-zinc-300">Neon</span> (database) — running the app and storing your account data. Uploaded CV files are stored in Vercel Blob.</li>
             <li><span className="text-zinc-300">Upstash</span> — rate limiting and short-lived caching of public job listings.</li>
-            <li><span className="text-zinc-300">AI providers</span> (OpenAI, Groq and, for some Premium features, Anthropic) — CV text, your profile fields and the job advert are sent to generate analyses, cover letters and interview feedback. Requests are processed under the providers&apos; API terms, which do not permit training on your data.</li>
+            <li><span className="text-zinc-300">AI providers</span> — The free fit check is described above. When you are signed in, CV text and job text you submit for an analysis, a cover letter, or interview practice go through the same order: Groq, then TokenRouter, then OpenAI. The paid CV rewrite tries Anthropic first, then OpenAI, then that same order. Uploaded CV files are stored in Vercel Blob, and the text we extract is stored in our Neon database with your account, until you delete the CV or ask us to delete the account. A paste into the free fit check is not stored that way.</li>
             <li><span className="text-zinc-300">Moolre</span> — payments and mobile-money payouts. Moolre receives your email, the amount and, for payouts, the wallet number you provide.</li>
             <li><span className="text-zinc-300">Resend</span> — transactional email and job alerts.</li>
             <li><span className="text-zinc-300">PostHog</span> — product analytics (see below).</li>
@@ -40,7 +47,8 @@ export default function PrivacyPage() {
 
         <section>
           <h2 className="text-white font-semibold text-base mb-3">Analytics and error monitoring</h2>
-          <p>We use PostHog to understand how the product is used — for example which pages are visited, whether an analysis was completed and whether a paywall was shown. When you are signed in these events are linked to your account (user ID, name and email) so we can see the journey of real users and fix drop-off points. We use Sentry to capture errors; Sentry may record the page state around an error, including session replays, to help us reproduce bugs. We do not use this data for advertising. If you would like your analytics data deleted, email us and we will remove it.</p>
+          <p>PostHog tells us which pages are opened and whether a fit check started, finished, or failed. Those events do not include the advert or the CV. We do not turn on autocapture for text boxes, and we tell PostHog to mask every input. If a session recording is on, the words in text boxes are masked and the request and response bodies are removed before they are saved, so a paste cannot travel with the recording. When you are signed in, PostHog also receives your user ID, name, and email so we can see where signed-in people get stuck. We do not use this for advertising.</p>
+          <p className="mt-3">Sentry receives error reports so we can fix crashes. We do not ask it to attach your IP address, cookies, or other default personal details. On the live site, about one in ten requests is included in a performance trace. We do not record a replay of a normal visit. If an error happens, Sentry may record one replay, with all text, all inputs, and all media masked, so the words in the boxes cannot be read. Before anything is sent, we remove request bodies and any job or CV fields, including from the trail of events that led to the error. The browser sends these reports to CareerOS at /monitoring, and we pass them on to Sentry. If you would like your analytics data deleted, email us and we will remove it.</p>
         </section>
 
         <section>

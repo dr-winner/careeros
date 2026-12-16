@@ -26,14 +26,14 @@ export const FIT_PREVIEW_JSON_SCHEMA: Record<string, unknown> = {
       },
     },
     edit: {
-      description: "One rewrite of an existing CV bullet, or null when that would invent experience.",
+      description: "One existing CV sentence with a fact copied from elsewhere in the CV, or null when that would only rephrase or invent.",
       anyOf: [
         {
           type: "object",
           additionalProperties: false,
           properties: {
-            target: { type: "string", description: "The existing CV bullet or section to change." },
-            rewrite: { type: "string", description: "That bullet rewritten using only facts already in the CV." },
+            target: { type: "string", description: "An existing sentence copied from the CV." },
+            rewrite: { type: "string", description: "That sentence plus scope, a tool, or a result already written elsewhere in the CV. Not a paraphrase and not a new number or tool." },
           },
           required: ["target", "rewrite"],
         },
@@ -73,6 +73,7 @@ export type FitPreviewReport = {
   missingCount: number;
   teaser: string;
   edit: FitEdit | null;
+  suggestion: string | null;
 };
 
 export type FitModelOutput = {
@@ -102,6 +103,83 @@ function distinctiveTokens(phrase: string): string[] {
   return phrase.toLowerCase().match(/[a-z0-9+#.]{3,}/g)?.filter((token) => !STOP_WORDS.has(token)) ?? [];
 }
 
+const NUMBER_WORDS: Record<string, string> = {
+  zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5",
+  six: "6", seven: "7", eight: "8", nine: "9", ten: "10",
+  eleven: "11", twelve: "12", thirteen: "13", fourteen: "14", fifteen: "15",
+  sixteen: "16", seventeen: "17", eighteen: "18", nineteen: "19", twenty: "20",
+  thirty: "30", forty: "40", fifty: "50", sixty: "60", seventy: "70",
+  eighty: "80", ninety: "90", hundred: "100", thousand: "1000",
+};
+
+const STYLE_OVERLAP = 0.8;
+
+function foldNumbers(text: string): string {
+  return text.toLowerCase().replace(/\b[a-z]+\b/g, (word) => NUMBER_WORDS[word] ?? word);
+}
+
+function evidenceTokens(text: string): string[] {
+  const folded = foldNumbers(text);
+  const words = folded.match(/[a-z0-9+#.]{3,}/g)?.filter((token) => !STOP_WORDS.has(token) && !/^\d+$/.test(token)) ?? [];
+  const numbers = folded.match(/\d+(?:\.\d+)?/g) ?? [];
+  return [...words, ...numbers];
+}
+
+function tokenSets(target: string, rewrite: string) {
+  const targetTokens = [...new Set(evidenceTokens(target))];
+  const rewriteTokens = [...new Set(evidenceTokens(rewrite))];
+  return { targetSet: new Set(targetTokens), rewriteSet: new Set(rewriteTokens) };
+}
+
+function overlapCoefficient(left: Set<string>, right: Set<string>): number {
+  if (left.size === 0 || right.size === 0) return 0;
+  let shared = 0;
+  for (const token of left) if (right.has(token)) shared++;
+  return shared / Math.min(left.size, right.size);
+}
+
+function jaccardSimilarity(left: Set<string>, right: Set<string>): number {
+  if (left.size === 0 && right.size === 0) return 1;
+  let shared = 0;
+  for (const token of left) if (right.has(token)) shared++;
+  const union = left.size + right.size - shared;
+  return union === 0 ? 1 : shared / union;
+}
+
+/**
+ * A rewrite is style-only when it stays close to the target and adds no fact
+ * that already appears elsewhere in the CV. "3" and "three" count as the same token.
+ */
+export function isStyleOnlyRewrite(target: string, rewrite: string, cvText: string): boolean {
+  const { targetSet, rewriteSet } = tokenSets(target, rewrite);
+  if (rewriteSet.size === 0) return true;
+  const cvSet = new Set(evidenceTokens(cvText));
+  const novel = [...rewriteSet].filter((token) => !targetSet.has(token));
+  const evidence = novel.filter((token) => cvSet.has(token));
+  if (evidence.length > 0) return false;
+  if (novel.length === 0) return true;
+  return overlapCoefficient(targetSet, rewriteSet) >= STYLE_OVERLAP || jaccardSimilarity(targetSet, rewriteSet) >= 0.72;
+}
+
+function rewriteAddsCvEvidence(target: string, rewrite: string, cvText: string): boolean {
+  const { targetSet, rewriteSet } = tokenSets(target, rewrite);
+  const cvSet = new Set(evidenceTokens(cvText));
+  return [...rewriteSet].some((token) => !targetSet.has(token) && cvSet.has(token));
+}
+
+function editInventsNumbers(target: string, rewrite: string, cvText: string): boolean {
+  const allowed = new Set(evidenceTokens(`${target}\n${cvText}`).filter((token) => /^\d/.test(token)));
+  return evidenceTokens(rewrite).some((token) => /^\d/.test(token) && !allowed.has(token));
+}
+
+export function honestEditSuggestion(requirement: string): string {
+  const name = clip(requirement, 80);
+  if (/\bpower\s*bi\b/i.test(name)) {
+    return "If you have used Power BI, add a bullet naming the dashboard and who used it.";
+  }
+  return `If you have used ${name}, add a bullet naming what you did with it and who it was for.`;
+}
+
 function editInventsMissing(rewrite: string, missing: FitRequirement[], cvText: string): boolean {
   const cv = cvText.toLowerCase();
   const text = rewrite.toLowerCase();
@@ -126,8 +204,11 @@ export function isFitModelOutput(value: Record<string, unknown>): boolean {
 export function reportFieldsAgree(report: FitPreviewReport): boolean {
   if (report.verdict !== verdictForScore(report.fitScore)) return false;
   if (report.matchedSkills.length > 4) return false;
-  if (report.missingCount === 0) return report.teaser.trim() === "" && report.edit === null;
-  return report.teaser.startsWith("Your biggest gap is ");
+  const suggestion = report.suggestion?.trim() ?? "";
+  if (report.missingCount === 0) return report.teaser.trim() === "" && report.edit === null && suggestion === "";
+  if (!report.teaser.startsWith("Your biggest gap is ")) return false;
+  const hasEdit = Boolean(report.edit?.target && report.edit.rewrite);
+  return hasEdit !== (suggestion.length > 0);
 }
 
 /**
@@ -160,9 +241,16 @@ export function scoreRequirements(model: FitModelOutput, cvText: string): FitPre
     ...met.filter((requirement) => requirement.importance === "preferred"),
   ].slice(0, 4).map((requirement) => requirement.requirement);
   const biggestGap = missing.find((requirement) => requirement.importance === "required") ?? missing[0];
-  const edit = model.edit && missing.length > 0 && !editInventsMissing(model.edit.rewrite, missing, cvText)
-    ? model.edit
+  const candidate = model.edit;
+  const edit = candidate
+    && missing.length > 0
+    && !editInventsMissing(candidate.rewrite, missing, cvText)
+    && !editInventsNumbers(candidate.target, candidate.rewrite, cvText)
+    && !isStyleOnlyRewrite(candidate.target, candidate.rewrite, cvText)
+    && rewriteAddsCvEvidence(candidate.target, candidate.rewrite, cvText)
+    ? candidate
     : null;
+  const suggestion = !edit && biggestGap ? honestEditSuggestion(biggestGap.requirement) : null;
 
   return {
     fitScore,
@@ -171,6 +259,7 @@ export function scoreRequirements(model: FitModelOutput, cvText: string): FitPre
     missingCount: Math.min(15, missing.length),
     teaser: biggestGap ? teaserFor(biggestGap) : "",
     edit,
+    suggestion,
   };
 }
 
@@ -182,7 +271,7 @@ export function deriveFitReport(input: unknown, cvText: string): FitPreviewRepor
   return scoreRequirements(parsed.data, cvText);
 }
 
-export const FIT_PREVIEW_SYSTEM = "You compare a CV with a job advert. Return only JSON matching the schema. Do not score the candidate and do not add fields. Mark a requirement met only when the CV clearly shows it. Never invent employers, tools, dates, metrics, or duties.";
+export const FIT_PREVIEW_SYSTEM = "You compare a CV with a job advert. Return only JSON matching the schema. Do not score the candidate and do not add fields. Mark a requirement met only when the CV clearly shows it. Never invent employers, tools, dates, metrics, or duties. A rewrite that only rephrases a bullet is useless.";
 
 export function buildFitPreviewPrompt(jobText: string, cvText: string): string {
   return `JOB ADVERT:
@@ -193,5 +282,5 @@ ${cvText.slice(0, 8000)}
 
 List 4 to 6 concrete requirements from the advert (tools, skills, seniority, domain). importance is "required" when the advert marks it must-have or essential, otherwise "preferred". status is "met" only if the CV clearly shows it, and evidence is a short phrase from the CV. status is "missing" when it is not clearly shown, and evidence says what the CV shows instead.
 
-edit is one change, or null. target names an existing CV bullet or section. rewrite is that bullet rewritten using only facts already in the CV. Do not claim a missing requirement, and do not add a tool, employer, metric, or duty that the CV does not already state. If you cannot rewrite without inventing, set edit to null.`;
+edit is one useful change, or null. target is an existing sentence copied from the CV. rewrite must do one of these, using only facts already in the CV: (a) speak to the top missing requirement by adding adjacent evidence the CV already states, without claiming that missing skill, tool, or number; or (b) strengthen a requirement the CV already meets by adding scope, a tool, or a result written somewhere else in the CV. Do not change a number into a word, swap synonyms, or tidy grammar. If the CV has no extra fact you can add, set edit to null.`;
 }

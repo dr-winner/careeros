@@ -7,9 +7,9 @@ import { isAdminEmail } from "@/lib/admin";
 export const dynamic = "force-dynamic";
 
 // Cheap, no-token health signal for the UI. "degraded" means every provider
-// failed within the last 10 minutes. The raw provider errors are only
-// returned to admins (ADMIN_EMAILS) so the founder can read the actual cause
-// from the browser instead of digging through Vercel logs.
+// failed within the last 10 minutes. Admins (ADMIN_EMAILS) also receive the
+// provider name, error class, and HTTP status. The provider's message is not
+// included.
 export async function GET() {
   const configured = hasAiProviderConfigured();
   const outage = configured ? await getAiOutage() : null;

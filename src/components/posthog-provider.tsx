@@ -6,6 +6,12 @@ import { useEffect } from "react";
 import { useUser } from "@clerk/nextjs";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
+import {
+  POSTHOG_AUTOCAPTURE_ELEMENTS,
+  POSTHOG_SESSION_RECORDING,
+  scrubPostHogCapture,
+  stripPostHogNetworkBodies,
+} from "@/lib/posthog-privacy";
 
 function PostHogIdentify() {
   const { user, isLoaded } = useUser();
@@ -44,6 +50,16 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
       capture_pageview: false, // manual via PostHogPageView
       capture_pageleave: true,
       person_profiles: "identified_only",
+      autocapture: {
+        element_allowlist: [...POSTHOG_AUTOCAPTURE_ELEMENTS],
+        capture_copied_text: false,
+      },
+      session_recording: {
+        ...POSTHOG_SESSION_RECORDING,
+        maskInputFn: () => "*",
+        maskCapturedNetworkRequestFn: stripPostHogNetworkBodies,
+      },
+      before_send: scrubPostHogCapture,
     });
   }, []);
 
