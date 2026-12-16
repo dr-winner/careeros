@@ -25,7 +25,7 @@ test("the paste flow preserves both fields after a retryable error and presents 
     expect(route.request().postDataJSON()).toEqual({ jobText, cvText });
     await route.fulfill(calls === 1
       ? { status: 503, json: { error: "test outage" } }
-      : { status: 200, json: { fitScore: 78, verdict: "Good fit", matchedSkills: ["Excel", "SQL"], missingCount: 1, teaser: "The CV doesn’t show Power BI." } });
+      : { status: 200, json: { fitScore: 78, verdict: "Good fit", matchedSkills: ["Excel", "SQL"], missingCount: 1, teaser: "The CV doesn’t show Power BI.", edit: { target: "the weekly reporting bullet", rewrite: "Created weekly reports in Excel and wrote SQL queries against sales data." } } });
   });
   await page.goto("/");
   await page.locator("main").getByRole("link", { name: "Check my fit" }).first().click();
@@ -41,9 +41,55 @@ test("the paste flow preserves both fields after a retryable error and presents 
   await submit.click();
   await expect(page.getByRole("heading", { name: "Good fit" })).toBeFocused();
   await expect(page.getByRole("img", { name: "78% estimated fit" })).toBeVisible();
+  await expect(page.getByText("Created weekly reports in Excel and wrote SQL queries against sales data.")).toBeVisible();
+  await expect(page.getByText("If you have relevant experience, add a bullet")).toHaveCount(0);
   const share = await page.getByRole("link", { name: "Share the free tool on WhatsApp" }).getAttribute("href");
   expect(decodeURIComponent(share ?? "")).toContain("https://careeros.live/cv-fit-check?");
   expect(decodeURIComponent(share ?? "")).not.toContain("78%");
+});
+
+test("a gap still shows when the count is zero and the edit is specific", async ({ page }) => {
+  await page.route("**/api/fit-preview", async (route) => {
+    await route.fulfill({ status: 200, json: {
+      fitScore: 85,
+      verdict: "Strong Match",
+      matchedSkills: ["Excel", "SQL"],
+      missingCount: 0,
+      teaser: "Your biggest gap is Power BI.",
+      edit: { target: "the weekly reporting bullet", rewrite: "Created weekly reports in Excel from the sales extract." },
+    } });
+  });
+  await page.goto("/cv-fit-check");
+  await page.getByRole("textbox", { name: "Job advert", exact: true }).fill(jobText);
+  await page.getByRole("button", { name: /Next: Add your CV/ }).click();
+  await page.getByLabel("CV text").fill(cvText);
+  await page.getByRole("button", { name: /score my fit/i }).click();
+  await expect(page.getByText("Your biggest gap is Power BI.")).toBeVisible();
+  await expect(page.getByText("Created weekly reports in Excel from the sales extract.")).toBeVisible();
+  await expect(page.getByText("not clearly evidenced")).toHaveCount(0);
+});
+
+test("a complete match does not invent a gap or a next step", async ({ page }) => {
+  await page.route("**/api/fit-preview", async (route) => {
+    await route.fulfill({ status: 200, json: {
+      fitScore: 100,
+      verdict: "Strong Match",
+      matchedSkills: ["Excel", "SQL", "Weekly reporting"],
+      missingCount: 0,
+      teaser: "",
+      edit: null,
+    } });
+  });
+  await page.goto("/cv-fit-check");
+  await page.getByRole("textbox", { name: "Job advert", exact: true }).fill(jobText);
+  await page.getByRole("button", { name: /Next: Add your CV/ }).click();
+  await page.getByLabel("CV text").fill(cvText);
+  await page.getByRole("button", { name: /score my fit/i }).click();
+  await expect(page.getByRole("heading", { name: "Strong Match" })).toBeVisible();
+  await expect(page.locator("#fit-check").getByText("Excel")).toBeVisible();
+  await expect(page.getByText("not clearly evidenced")).toHaveCount(0);
+  await expect(page.getByText("Next step")).toHaveCount(0);
+  await expect(page.getByText("biggest gap")).toHaveCount(0);
 });
 
 test("the homepage fits a narrow phone and keeps the checker reachable", async ({ page }) => {

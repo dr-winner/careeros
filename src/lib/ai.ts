@@ -64,6 +64,67 @@ function requireUsableText(
   return text;
 }
 
+export type JsonSchemaSpec = {
+  name: string;
+  schema: Record<string, unknown>;
+};
+
+export type GenerateOptions = {
+  maxTokens?: number;
+  temperature?: number;
+  /** Passed to Groq and OpenAI only. TokenRouter ignores it. */
+  seed?: number;
+  json?: boolean;
+  /** Strict JSON schema for Groq and OpenAI. TokenRouter is checked with `validate` instead. */
+  jsonSchema?: JsonSchemaSpec;
+  /** Return false to reject this provider's JSON and try the next one. Must not throw. */
+  validate?: (value: Record<string, unknown>) => boolean;
+};
+
+/**
+ * Groq GPT-OSS and OpenAI both accept strict json_schema. TokenRouter is left
+ * on its previous prompt-only path so an unsupported response_format cannot
+ * take the fallback down; callers still reject its JSON via `validate`.
+ */
+export function responseFormatForProvider(
+  provider: "groq" | "openai" | "tokenrouter",
+  wantJson: boolean,
+  jsonSchema?: JsonSchemaSpec,
+):
+  | { response_format: { type: "json_schema"; json_schema: { name: string; strict: true; schema: Record<string, unknown> } } }
+  | { response_format: { type: "json_object" } }
+  | Record<string, never> {
+  if (jsonSchema && (provider === "groq" || provider === "openai")) {
+    return {
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: jsonSchema.name,
+          strict: true,
+          schema: jsonSchema.schema,
+        },
+      },
+    };
+  }
+  if (wantJson && provider !== "tokenrouter") {
+    return { response_format: { type: "json_object" } };
+  }
+  return {};
+}
+
+function acceptedText(
+  text: string,
+  provider: string,
+  validate?: (value: Record<string, unknown>) => boolean,
+): string {
+  if (!validate) return text;
+  const parsed = extractJsonObject(text);
+  if (!parsed || !validate(parsed)) {
+    throw new Error(`${provider} JSON did not match the required schema`);
+  }
+  return text;
+}
+
 function getOpenAIClient(): OpenAI {
   return new OpenAI({
     apiKey: process.env.OPENAI_API_KEY,
@@ -165,15 +226,12 @@ export async function getAiOutage(): Promise<AiOutageRecord | null> {
 export async function generateWithFallback(
   prompt: string,
   systemPrompt: string,
-  options: {
-    maxTokens?: number;
-    temperature?: number;
-    json?: boolean; // enforce JSON output (default true)
-  } = {},
+  options: GenerateOptions = {},
 ): Promise<{ text: string; model: string }> {
   const wantJson = options.json !== false;
   const maxTokens = options.maxTokens || 800;
   const temperature = options.temperature ?? 0.3;
+  const seeded = options.seed !== undefined ? { seed: options.seed } : {};
   const reasons: string[] = [];
 
   // ── Tier 1: Groq GPT-OSS 120B ──────────────────────────────────────────
@@ -192,11 +250,12 @@ export async function generateWithFallback(
         max_tokens: groqMaxTokens,
         max_completion_tokens: groqMaxTokens,
         temperature,
+        ...seeded,
         reasoning_effort: "low",
         include_reasoning: false,
-        ...(wantJson ? { response_format: { type: "json_object" as const } } : {}),
-      } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
-      const text = requireUsableText(completion, "groq", wantJson);
+        ...responseFormatForProvider("groq", wantJson, options.jsonSchema),
+      } as unknown as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
+      const text = acceptedText(requireUsableText(completion, "groq", wantJson), "groq", options.validate);
       recordSuccess();
       return { text, model: `groq-${GROQ_CHAT_MODEL}` };
     } catch (err) {
@@ -218,8 +277,9 @@ export async function generateWithFallback(
         ],
         max_tokens: maxTokens,
         temperature,
+        ...responseFormatForProvider("tokenrouter", wantJson, options.jsonSchema),
       });
-      const text = requireUsableText(completion, "tokenrouter", wantJson);
+      const text = acceptedText(requireUsableText(completion, "tokenrouter", wantJson), "tokenrouter", options.validate);
       recordSuccess();
       return { text, model: `tokenrouter-${TOKENROUTER_CHAT_MODEL}` };
     } catch (err) {
@@ -241,9 +301,10 @@ export async function generateWithFallback(
         ],
         max_tokens: maxTokens,
         temperature,
-        ...(wantJson && { response_format: { type: "json_object" } }),
+        ...seeded,
+        ...responseFormatForProvider("openai", wantJson, options.jsonSchema),
       });
-      const text = requireUsableText(completion, "openai", wantJson);
+      const text = acceptedText(requireUsableText(completion, "openai", wantJson), "openai", options.validate);
       recordSuccess();
       return { text, model: "gpt-4o-mini" };
     } catch (err) {
