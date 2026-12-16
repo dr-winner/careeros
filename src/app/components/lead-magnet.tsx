@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { clearLegacyFitPreview, FIT_PREVIEW_KEY, saveFitPreview } from "@/lib/fit-journey";
+import { shouldShowFitGap } from "@/lib/fit-preview-view";
 import Link from "next/link";
 import { Show } from "@clerk/nextjs";
 import { usePostHog } from "posthog-js/react";
@@ -13,14 +14,19 @@ interface PreviewResult {
   matchedSkills: string[];
   missingCount: number;
   teaser: string;
+  edit?: { target: string; rewrite: string } | null;
 }
 
 const EXAMPLE_RESULT: PreviewResult = {
   fitScore: 75,
-  verdict: "Good fit, one gap",
+  verdict: "Good Fit",
   matchedSkills: ["Excel", "SQL", "Weekly reporting"],
   missingCount: 1,
-  teaser: "The Data Analyst advert asks for Power BI dashboards. The CV shows spreadsheet reports and SQL queries, but not a Power BI dashboard.",
+  teaser: "Your biggest gap is Power BI. The CV shows spreadsheet reports and SQL queries, but not a Power BI dashboard.",
+  edit: {
+    target: "the weekly sales reporting bullet",
+    rewrite: "Created weekly sales reports in Excel from SQL queries and helped the operations team identify stock gaps across retail sites.",
+  },
 };
 
 export default function LeadMagnet() {
@@ -191,11 +197,15 @@ export default function LeadMagnet() {
                 {result.matchedSkills.length > 0 && (
                   <div><strong>Evidence of a match</strong><ul className={styles.chips}>{result.matchedSkills.map((skill, index) => <li key={`${index}-${skill}`}>{skill}</li>)}</ul></div>
                 )}
-                {result.missingCount > 0 && (
+                {shouldShowFitGap(result) && (
                   <div className={styles.evidence}>
-                    <strong>{result.missingCount} requirement{result.missingCount !== 1 ? "s" : ""} not clearly evidenced</strong>
-                    {result.teaser && <p>{result.teaser}</p>}
-                    <p><strong>Next step:</strong> If you have relevant experience, add a bullet naming the tool you used, what you did, and the result.</p>
+                    {result.missingCount > 0 && (
+                      <strong>{result.missingCount} requirement{result.missingCount !== 1 ? "s" : ""} not clearly evidenced</strong>
+                    )}
+                    {(result.teaser ?? "").trim() && <p>{result.teaser}</p>}
+                    {result.edit?.target && result.edit.rewrite && (
+                      <p><strong>Next step:</strong> Change {result.edit.target}. {result.edit.rewrite}</p>
+                    )}
                   </div>
                 )}
                 <div className={styles.actions}>

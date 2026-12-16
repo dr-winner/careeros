@@ -1,0 +1,323 @@
+import { describe, expect, it, vi } from "vitest";
+import { buildFitPreviewPrompt, deriveFitReport, reportFieldsAgree, scoreRequirements, verdictForScore, type FitModelOutput } from "./fit-preview";
+import { assessFitPreview } from "./fit-preview-run";
+import { formatMockEval, legacyFieldsAgree, normalizeLegacyFitPreview, runMockEval } from "./fit-preview-eval";
+import { shouldShowFitGap } from "./fit-preview-view";
+
+const cv = "Analyst with experience analysing sales data, writing SQL queries and creating weekly reports in Excel. I also helped an operations team use the numbers to identify stock gaps across retail sites.";
+
+function requirement(
+  requirementName: string,
+  status: "met" | "missing",
+  importance: "required" | "preferred" = "required",
+  evidence = "Shown in the CV.",
+): FitModelOutput["requirements"][number] {
+  return { requirement: requirementName, status, importance, evidence };
+}
+
+describe("verdictForScore", () => {
+  it("uses the same bands as the job fit report", () => {
+    expect(verdictForScore(100)).toBe("Strong Match");
+    expect(verdictForScore(80)).toBe("Strong Match");
+    expect(verdictForScore(79)).toBe("Good Fit");
+    expect(verdictForScore(60)).toBe("Good Fit");
+    expect(verdictForScore(59)).toBe("Partial Match");
+    expect(verdictForScore(40)).toBe("Partial Match");
+    expect(verdictForScore(39)).toBe("Reach Position");
+    expect(verdictForScore(0)).toBe("Reach Position");
+  });
+});
+
+describe("scoreRequirements", () => {
+  it("weights required requirements double and ignores a model-supplied score", () => {
+    const report = deriveFitReport({
+      fitScore: 99,
+      missingCount: 0,
+      teaser: "Your biggest gap is lack of Power BI experience.",
+      verdict: "Good Match",
+      requirements: [
+        requirement("Excel", "met"),
+        requirement("SQL", "met"),
+        requirement("Weekly reporting", "met"),
+        requirement("Power BI", "missing", "required", "The CV shows Excel reports and SQL queries, not Power BI."),
+      ],
+      edit: {
+        target: "the weekly sales reporting bullet",
+        rewrite: "Created weekly reports in Excel from SQL queries and helped an operations team identify stock gaps across retail sites.",
+      },
+    }, cv);
+
+    expect(report.fitScore).toBe(75);
+    expect(report.verdict).toBe("Good Fit");
+    expect(report.missingCount).toBe(1);
+    expect(report.matchedSkills).toEqual(["Excel", "SQL", "Weekly reporting"]);
+    expect(report.teaser).toBe("Your biggest gap is Power BI. The CV shows Excel reports and SQL queries, not Power BI.");
+    expect(report.edit?.target).toBe("the weekly sales reporting bullet");
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("returns no gap text when every requirement is met", () => {
+    const report = scoreRequirements({
+      requirements: [
+        requirement("Customer support", "met"),
+        requirement("Zendesk", "met"),
+        requirement("Written English", "met", "preferred"),
+      ],
+      edit: { target: "the inbox bullet", rewrite: "Answered customer email in Zendesk." },
+    }, "Answered customer email in Zendesk and wrote help-centre articles.");
+
+    expect(report.fitScore).toBe(100);
+    expect(report.verdict).toBe("Strong Match");
+    expect(report.missingCount).toBe(0);
+    expect(report.teaser).toBe("");
+    expect(report.edit).toBeNull();
+    expect(report.teaser).not.toMatch(/gap/i);
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("names the required gap ahead of a preferred one and counts both", () => {
+    const toolsCv = "Built internal tools in Python and queried PostgreSQL databases for the operations team.";
+    const report = scoreRequirements({
+      requirements: [
+        requirement("Python", "met", "required", "Built internal tools in Python."),
+        requirement("Django", "missing", "required", "Not shown in the CV."),
+        requirement("PostgreSQL", "met", "required", "Queried PostgreSQL databases."),
+        requirement("AWS", "missing", "preferred", "Not shown in the CV."),
+      ],
+      edit: {
+        target: "the internal tools bullet",
+        rewrite: "Built internal tools in Python and queried PostgreSQL databases for the operations team.",
+      },
+    }, toolsCv);
+
+    expect(report.fitScore).toBe(57);
+    expect(report.verdict).toBe("Partial Match");
+    expect(report.missingCount).toBe(2);
+    expect(report.teaser.startsWith("Your biggest gap is Django.")).toBe(true);
+    expect(report.teaser).not.toMatch(/AWS/);
+    expect(report.edit?.rewrite).toContain("PostgreSQL");
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("hits the 80, 60, and 40 score boundaries from the weights", () => {
+    const strong = scoreRequirements({
+      requirements: [requirement("A", "met"), requirement("B", "met"), requirement("Nice", "missing", "preferred", "Not shown.")],
+      edit: null,
+    }, cv);
+    expect(strong.fitScore).toBe(80);
+    expect(strong.missingCount).toBe(1);
+    expect(strong.teaser.startsWith("Your biggest gap is Nice.")).toBe(true);
+
+    const good = scoreRequirements({
+      requirements: [
+        requirement("A", "met", "preferred"),
+        requirement("B", "met", "preferred"),
+        requirement("C", "met", "preferred"),
+        requirement("Must", "missing", "required", "Not shown."),
+      ],
+      edit: null,
+    }, cv);
+    expect(good.fitScore).toBe(60);
+
+    const partial = scoreRequirements({
+      requirements: [
+        requirement("Must", "met"),
+        requirement("A", "missing", "preferred", "Not shown."),
+        requirement("B", "missing", "preferred", "Not shown."),
+        requirement("C", "missing", "preferred", "Not shown."),
+      ],
+      edit: null,
+    }, cv);
+    expect(partial.fitScore).toBe(40);
+    expect(partial.verdict).toBe("Partial Match");
+  });
+
+  it("drops a rewrite that claims a missing skill the CV does not contain", () => {
+    const report = scoreRequirements({
+      requirements: [requirement("Excel", "met"), requirement("Power BI", "missing", "required", "Not shown in the CV.")],
+      edit: {
+        target: "the reporting bullet",
+        rewrite: "Built Power BI dashboards for weekly sales.",
+      },
+    }, cv);
+    expect(report.missingCount).toBe(1);
+    expect(report.teaser.startsWith("Your biggest gap is Power BI.")).toBe(true);
+    expect(report.edit).toBeNull();
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("keeps a rewrite that only uses facts already in the CV", () => {
+    const report = scoreRequirements({
+      requirements: [requirement("Power BI", "missing", "required", "Not shown in the CV.")],
+      edit: {
+        target: "the weekly sales reporting bullet",
+        rewrite: "Created weekly reports in Excel and helped an operations team identify stock gaps.",
+      },
+    }, cv);
+    expect(report.edit).toEqual({
+      target: "the weekly sales reporting bullet",
+      rewrite: "Created weekly reports in Excel and helped an operations team identify stock gaps.",
+    });
+  });
+
+  it("is deterministic for the same requirement list", () => {
+    const model: FitModelOutput = {
+      requirements: [requirement("Excel", "met"), requirement("Power BI", "missing")],
+      edit: null,
+    };
+    expect(scoreRequirements(model, cv)).toEqual(scoreRequirements(model, cv));
+  });
+
+  it("caps matched skills at four and lists required skills first", () => {
+    const report = scoreRequirements({
+      requirements: [
+        requirement("Preferred A", "met", "preferred"),
+        requirement("Required A", "met"),
+        requirement("Required B", "met"),
+        requirement("Required C", "met"),
+        requirement("Required D", "met"),
+        requirement("Required E", "met"),
+      ],
+      edit: null,
+    }, cv);
+    expect(report.matchedSkills).toEqual(["Required A", "Required B", "Required C", "Required D"]);
+    expect(report.fitScore).toBe(100);
+  });
+
+  it("rejects an empty requirement list without echoing the CV", () => {
+    expect(() => deriveFitReport({ requirements: [], edit: null }, cv)).toThrow("Fit preview response failed validation");
+    try {
+      deriveFitReport({ requirements: [], edit: null }, cv);
+    } catch (error) {
+      expect(String(error)).not.toContain("stock gaps");
+      expect(String(error)).not.toContain(cv.slice(0, 24));
+    }
+  });
+});
+
+describe("assessFitPreview", () => {
+  it("makes one temperature-0 call and does not trust a free-form score", async () => {
+    const calls: Array<unknown> = [];
+    const report = await assessFitPreview("Job advert asking for Excel and Power BI dashboards in Accra for a data analyst.", cv, async (prompt, system, options) => {
+      calls.push({ prompt, system, options });
+      return {
+        text: JSON.stringify({
+          fitScore: 85,
+          missingCount: 0,
+          teaser: "Your biggest gap is lack of Power BI experience.",
+          requirements: [
+            requirement("Excel", "met", "required", "Creating weekly reports in Excel."),
+            requirement("Power BI", "missing", "required", "Not shown in the CV."),
+          ],
+          edit: {
+            target: "the weekly sales reporting bullet",
+            rewrite: "Created weekly reports in Excel and helped an operations team identify stock gaps.",
+          },
+        }),
+        model: "mock",
+      };
+    });
+
+    expect(calls).toHaveLength(1);
+    const options = (calls[0] as { options: { temperature: number; seed: number; maxTokens: number; jsonSchema: { name: string } }; prompt: string }).options;
+    const prompt = (calls[0] as { prompt: string }).prompt;
+    expect(options.temperature).toBe(0);
+    expect(options.seed).toBe(0);
+    expect(options.maxTokens).toBe(1536);
+    expect(options.jsonSchema.name).toBe("fit_preview");
+    expect(prompt).toContain("Power BI");
+    expect(prompt).not.toContain('"fitScore"');
+    expect(report.fitScore).toBe(50);
+    expect(report.missingCount).toBe(1);
+    expect(report.teaser.startsWith("Your biggest gap is Power BI.")).toBe(true);
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("does not log the CV or advert when the model response is unusable", async () => {
+    const logs: string[] = [];
+    const spies = (["error", "warn", "log", "info"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        logs.push(args.map(String).join(" "));
+      }),
+    );
+    const marker = "UNIQUE_CV_MARKER_stock_gaps";
+    const markedCv = `${cv} ${marker}`;
+    await expect(assessFitPreview("UNIQUE_JOB_MARKER weekly dashboards for the Accra operations team and their reporting.", markedCv, async () => ({
+      text: "not json",
+      model: "mock",
+    }))).rejects.toThrow("Unparseable preview response");
+
+    try {
+      await assessFitPreview("UNIQUE_JOB_MARKER weekly dashboards for the Accra operations team and their reporting.", markedCv, async () => ({
+        text: JSON.stringify({ hello: "nope" }),
+        model: "mock",
+      }));
+    } catch (error) {
+      expect(String(error)).not.toContain(marker);
+      expect(String(error)).not.toContain("UNIQUE_JOB_MARKER");
+    }
+    expect(logs.join("\n")).not.toContain(marker);
+    expect(logs.join("\n")).not.toContain("UNIQUE_JOB_MARKER");
+    spies.forEach((spy) => spy.mockRestore());
+  });
+});
+
+describe("shouldShowFitGap", () => {
+  it("shows a teaser or edit even when the count is zero, and hides a real empty match", () => {
+    expect(shouldShowFitGap({ missingCount: 0, teaser: "Your biggest gap is Power BI.", edit: null })).toBe(true);
+    expect(shouldShowFitGap({ missingCount: 0, teaser: "", edit: { target: "the bullet", rewrite: "Created weekly reports in Excel." } })).toBe(true);
+    expect(shouldShowFitGap({ missingCount: 1, teaser: "", edit: null })).toBe(true);
+    expect(shouldShowFitGap({ missingCount: 0, teaser: "", edit: null })).toBe(false);
+    expect(shouldShowFitGap({ missingCount: 0, teaser: "   ", edit: { target: " ", rewrite: " " } })).toBe(false);
+  });
+});
+
+describe("fit preview eval", () => {
+  it("records score variance and field contradictions before, and none after", () => {
+    const results = runMockEval();
+    const analyst = results.find((result) => result.id === "analyst-gap");
+    const covered = results.find((result) => result.id === "support-covered");
+    const partial = results.find((result) => result.id === "tools-partial");
+    expect(analyst?.before.scores).toEqual([85, 85, 75, 75, 75]);
+    expect(analyst?.before.range).toBe(10);
+    expect(analyst?.before.consistentRuns).toBe(3);
+    expect(analyst?.after.scores).toEqual([75, 75, 75, 75, 75]);
+    expect(analyst?.after.range).toBe(0);
+    expect(analyst?.after.stdev).toBe(0);
+    expect(analyst?.after.consistentRuns).toBe(5);
+    expect(analyst?.afterReport.missingCount).toBe(1);
+    expect(analyst?.afterReport.teaser.startsWith("Your biggest gap is Power BI.")).toBe(true);
+    expect(covered?.after.scores).toEqual([100, 100, 100, 100, 100]);
+    expect(covered?.afterReport.missingCount).toBe(0);
+    expect(covered?.afterReport.teaser).toBe("");
+    expect(covered?.afterReport.edit).toBeNull();
+    expect(partial?.afterReport.fitScore).toBe(57);
+    expect(partial?.afterReport.missingCount).toBe(2);
+    expect(results.every((result) => result.after.range === 0 && result.after.consistentRuns === 5)).toBe(true);
+    expect(results.reduce((sum, result) => sum + result.before.consistentRuns, 0)).toBe(11);
+    expect(analyst?.jitter.range).toBeGreaterThan(0);
+    expect(analyst?.jitter.consistentRuns).toBe(5);
+    const audit = normalizeLegacyFitPreview({
+      fitScore: 85,
+      verdict: "Good Match",
+      matchedSkills: ["Excel"],
+      missingCount: 0,
+      teaser: "Your biggest gap is lack of Power BI experience.",
+    });
+    expect(audit.fitScore).toBe(85);
+    expect(audit.missingCount).toBe(0);
+    expect(legacyFieldsAgree(audit)).toBe(false);
+    expect(formatMockEval(results)).toContain("source: mock");
+  });
+});
+
+describe("buildFitPreviewPrompt", () => {
+  it("does not ask the model to invent the score", () => {
+    const prompt = buildFitPreviewPrompt("x".repeat(6000), "y".repeat(9000));
+    expect(prompt).not.toContain('"fitScore"');
+    expect(prompt).toContain("x".repeat(5000));
+    expect(prompt).not.toContain("x".repeat(5001));
+    expect(prompt).toContain("y".repeat(8000));
+    expect(prompt).not.toContain("y".repeat(8001));
+  });
+});

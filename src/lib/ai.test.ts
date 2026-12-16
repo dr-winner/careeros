@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractJsonObject, groqMaxCompletionTokens, GROQ_REASONING_TOKEN_FLOOR } from "./ai";
+import { extractJsonObject, groqMaxCompletionTokens, GROQ_REASONING_TOKEN_FLOOR, responseFormatForProvider } from "./ai";
 
 describe("groqMaxCompletionTokens", () => {
   it("raises short JSON budgets so GPT-OSS can finish after reasoning", () => {
@@ -37,5 +37,28 @@ describe("extractJsonObject", () => {
 
   it("rejects truncated objects instead of throwing", () => {
     expect(extractJsonObject('{"fitScore": 50, "verdict": "Partial')).toBeNull();
+  });
+});
+
+describe("responseFormatForProvider", () => {
+  const schema = { name: "fit_preview", schema: { type: "object" } };
+
+  it("uses strict json_schema for Groq and OpenAI", () => {
+    expect(responseFormatForProvider("groq", true, schema)).toEqual({
+      response_format: { type: "json_schema", json_schema: { name: "fit_preview", strict: true, schema: schema.schema } },
+    });
+    expect(responseFormatForProvider("openai", true, schema)).toMatchObject({
+      response_format: { type: "json_schema", json_schema: { strict: true } },
+    });
+  });
+
+  it("leaves TokenRouter on the prompt-only path", () => {
+    expect(responseFormatForProvider("tokenrouter", true, schema)).toEqual({});
+    expect(responseFormatForProvider("tokenrouter", true)).toEqual({});
+  });
+
+  it("keeps json_object for callers that do not pass a schema", () => {
+    expect(responseFormatForProvider("openai", true)).toEqual({ response_format: { type: "json_object" } });
+    expect(responseFormatForProvider("groq", false)).toEqual({});
   });
 });
