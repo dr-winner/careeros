@@ -92,6 +92,28 @@ test("a complete match does not invent a gap or a next step", async ({ page }) =
   await expect(page.getByText("biggest gap")).toHaveCount(0);
 });
 
+test("an honest suggestion is shown when there is no usable rewrite", async ({ page }) => {
+  await page.route("**/api/fit-preview", async (route) => {
+    await route.fulfill({ status: 200, json: {
+      fitScore: 75,
+      verdict: "Good Fit",
+      matchedSkills: ["Excel", "SQL"],
+      missingCount: 1,
+      teaser: "Your biggest gap is Power BI.",
+      edit: null,
+      suggestion: "If you have used Power BI, add a bullet naming the dashboard and who used it.",
+    } });
+  });
+  await page.goto("/cv-fit-check");
+  await page.getByRole("textbox", { name: "Job advert", exact: true }).fill(jobText);
+  await page.getByRole("button", { name: /Next: Add your CV/ }).click();
+  await page.getByLabel("CV text").fill(cvText);
+  await page.getByRole("button", { name: /score my fit/i }).click();
+  await expect(page.getByText("If you have used Power BI, add a bullet naming the dashboard and who used it.")).toBeVisible();
+  await expect(page.getByText("Next step:")).toBeVisible();
+  await expect(page.getByText(/Change the /)).toHaveCount(0);
+});
+
 test("the homepage fits a narrow phone and keeps the checker reachable", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 });
   await page.goto("/");

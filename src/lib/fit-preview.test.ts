@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildFitPreviewPrompt, deriveFitReport, reportFieldsAgree, scoreRequirements, verdictForScore, type FitModelOutput } from "./fit-preview";
+import { buildFitPreviewPrompt, deriveFitReport, honestEditSuggestion, isStyleOnlyRewrite, reportFieldsAgree, scoreRequirements, verdictForScore, type FitModelOutput } from "./fit-preview";
 import { assessFitPreview } from "./fit-preview-run";
 import { formatMockEval, legacyFieldsAgree, normalizeLegacyFitPreview, runMockEval } from "./fit-preview-eval";
 import { shouldShowFitGap } from "./fit-preview-view";
@@ -143,6 +143,7 @@ describe("scoreRequirements", () => {
     expect(report.missingCount).toBe(1);
     expect(report.teaser.startsWith("Your biggest gap is Power BI.")).toBe(true);
     expect(report.edit).toBeNull();
+    expect(report.suggestion).toBe("If you have used Power BI, add a bullet naming the dashboard and who used it.");
     expect(reportFieldsAgree(report)).toBe(true);
   });
 
@@ -158,6 +159,7 @@ describe("scoreRequirements", () => {
       target: "the weekly sales reporting bullet",
       rewrite: "Created weekly reports in Excel and helped an operations team identify stock gaps.",
     });
+    expect(report.suggestion).toBeNull();
   });
 
   it("is deterministic for the same requirement list", () => {
@@ -269,6 +271,12 @@ describe("shouldShowFitGap", () => {
     expect(shouldShowFitGap({ missingCount: 1, teaser: "", edit: null })).toBe(true);
     expect(shouldShowFitGap({ missingCount: 0, teaser: "", edit: null })).toBe(false);
     expect(shouldShowFitGap({ missingCount: 0, teaser: "   ", edit: { target: " ", rewrite: " " } })).toBe(false);
+    expect(shouldShowFitGap({
+      missingCount: 0,
+      teaser: "",
+      edit: null,
+      suggestion: "If you have used Power BI, add a bullet naming the dashboard and who used it.",
+    })).toBe(true);
   });
 });
 
@@ -319,5 +327,116 @@ describe("buildFitPreviewPrompt", () => {
     expect(prompt).not.toContain("x".repeat(5001));
     expect(prompt).toContain("y".repeat(8000));
     expect(prompt).not.toContain("y".repeat(8001));
+    expect(prompt).toContain("Do not change a number into a word");
+    expect(prompt).toContain("set edit to null");
+  });
+});
+
+const analystCv = "Analyst with experience analysing sales data, writing SQL queries and creating weekly reports in Excel. I also helped an operations team use the numbers to identify stock gaps across retail sites. Prepared 3 weekly sales reports in Excel for the retail team.";
+
+function analystModel(edit: FitModelOutput["edit"]): FitModelOutput {
+  return {
+    requirements: [
+      requirement("Excel", "met", "required", "Creating weekly reports in Excel."),
+      requirement("SQL", "met", "required", "Writing SQL queries."),
+      requirement("Weekly reporting", "met", "required", "Prepared 3 weekly sales reports."),
+      requirement("Power BI", "missing", "required", "The CV shows Excel reports and SQL queries, not Power BI."),
+    ],
+    edit,
+  };
+}
+
+describe("isStyleOnlyRewrite", () => {
+  it("rejects a number-word swap and a close reword that adds nothing from the CV", () => {
+    const target = "Prepared 3 weekly sales reports in Excel for the retail team.";
+    expect(isStyleOnlyRewrite(target, "Prepared three weekly sales reports in Excel for the retail team.", analystCv)).toBe(true);
+    const plainCv = "Analyst with experience analysing sales data, writing SQL queries and creating weekly reports in Excel. I also helped an operations team use the numbers to identify stock gaps across retail sites.";
+    expect(isStyleOnlyRewrite(
+      "Analysed sales data for 3 retail regions and wrote weekly Excel reports.",
+      "Reviewed sales data for three retail regions and prepared weekly Excel reports.",
+      plainCv,
+    )).toBe(true);
+    expect(isStyleOnlyRewrite(target, target, analystCv)).toBe(true);
+  });
+
+  it("keeps a rewrite that adds a tool or result already written elsewhere in the CV", () => {
+    expect(isStyleOnlyRewrite(
+      "Prepared 3 weekly sales reports in Excel for the retail team.",
+      "Prepared 3 weekly sales reports in Excel for the retail team from SQL queries, which the operations team used to identify stock gaps.",
+      analystCv,
+    )).toBe(false);
+  });
+});
+
+describe("fit edit fallback", () => {
+  it("replaces a style-only rewrite with an honest suggestion", () => {
+    const report = deriveFitReport(analystModel({
+      target: "Prepared 3 weekly sales reports in Excel for the retail team.",
+      rewrite: "Prepared three weekly sales reports in Excel for the retail team.",
+    }), analystCv);
+    expect(report.edit).toBeNull();
+    expect(report.suggestion).toBe("If you have used Power BI, add a bullet naming the dashboard and who used it.");
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("replaces an invented tool or number with the same suggestion", () => {
+    const inventedTool = deriveFitReport(analystModel({
+      target: "Prepared 3 weekly sales reports in Excel for the retail team.",
+      rewrite: "Prepared 3 weekly Power BI dashboards for the retail team.",
+    }), analystCv);
+    expect(inventedTool.edit).toBeNull();
+    expect(inventedTool.suggestion).toBe(honestEditSuggestion("Power BI"));
+
+    const inventedNumber = deriveFitReport(analystModel({
+      target: "creating weekly reports in Excel",
+      rewrite: "creating weekly reports in Excel and raised sales by 40%",
+    }), analystCv);
+    expect(inventedNumber.edit).toBeNull();
+    expect(inventedNumber.suggestion).toContain("Power BI");
+  });
+
+  it("returns a suggestion when the model has no edit, and nothing when the CV already covers the role", () => {
+    const gap = deriveFitReport(analystModel(null), analystCv);
+    expect(gap.edit).toBeNull();
+    expect(gap.suggestion).toBe("If you have used Power BI, add a bullet naming the dashboard and who used it.");
+
+    const covered = scoreRequirements({
+      requirements: [requirement("Excel", "met"), requirement("SQL", "met")],
+      edit: null,
+    }, analystCv);
+    expect(covered.edit).toBeNull();
+    expect(covered.suggestion).toBeNull();
+    expect(honestEditSuggestion("Django")).toBe("If you have used Django, add a bullet naming what you did with it and who it was for.");
+  });
+});
+
+describe("mocked sample pairs", () => {
+  it("returns one useful edit and two honest suggestions without calling a provider", () => {
+    const useful = deriveFitReport(analystModel({
+      target: "creating weekly reports in Excel",
+      rewrite: "creating weekly reports in Excel from SQL queries, which an operations team used to identify stock gaps across retail sites",
+    }), analystCv);
+    const styleOnly = deriveFitReport(analystModel({
+      target: "Prepared 3 weekly sales reports in Excel for the retail team.",
+      rewrite: "Prepared three weekly sales reports in Excel for the retail team.",
+    }), analystCv);
+    const unsupported = deriveFitReport(analystModel({
+      target: "Prepared 3 weekly sales reports in Excel for the retail team.",
+      rewrite: "Built Power BI dashboards that lifted weekly sales by 40%.",
+    }), analystCv);
+
+    expect(useful.edit).toEqual({
+      target: "creating weekly reports in Excel",
+      rewrite: "creating weekly reports in Excel from SQL queries, which an operations team used to identify stock gaps across retail sites",
+    });
+    expect(useful.suggestion).toBeNull();
+    expect(styleOnly).toMatchObject({
+      edit: null,
+      suggestion: "If you have used Power BI, add a bullet naming the dashboard and who used it.",
+    });
+    expect(unsupported).toMatchObject({
+      edit: null,
+      suggestion: "If you have used Power BI, add a bullet naming the dashboard and who used it.",
+    });
   });
 });

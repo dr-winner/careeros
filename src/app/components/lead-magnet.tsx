@@ -15,6 +15,7 @@ interface PreviewResult {
   missingCount: number;
   teaser: string;
   edit?: { target: string; rewrite: string } | null;
+  suggestion?: string | null;
 }
 
 const EXAMPLE_RESULT: PreviewResult = {
@@ -203,9 +204,11 @@ export default function LeadMagnet() {
                       <strong>{result.missingCount} requirement{result.missingCount !== 1 ? "s" : ""} not clearly evidenced</strong>
                     )}
                     {(result.teaser ?? "").trim() && <p>{result.teaser}</p>}
-                    {result.edit?.target && result.edit.rewrite && (
+                    {result.edit?.target && result.edit.rewrite ? (
                       <p><strong>Next step:</strong> Change {result.edit.target}. {result.edit.rewrite}</p>
-                    )}
+                    ) : result.suggestion?.trim() ? (
+                      <p><strong>Next step:</strong> {result.suggestion}</p>
+                    ) : null}
                   </div>
                 )}
                 <div className={styles.actions}>
