@@ -161,9 +161,9 @@ function getAnthropicClient(): Anthropic {
 
 // ─── Outage tracking ─────────────────────────────────────────────────────────
 //
-// When every provider fails we record why, shared across instances via the
-// cache layer, so /api/ai/status can tell the UI (and the founder) the truth
-// instead of each feature failing in its own silent way.
+// When every provider fails we record which provider failed, the error class,
+// and the HTTP status. The provider's message is not stored or sent on: it can
+// echo the prompt. /api/ai/status uses this so the UI can say the checker is down.
 
 export const AI_OUTAGE_CACHE_KEY = "ai:outage";
 const AI_OUTAGE_TTL_MS = 10 * 60 * 1000;
@@ -189,19 +189,32 @@ export class AiUnavailableError extends Error {
 
 let outageRecordedLocally = false;
 
-function describeProviderError(provider: string, err: unknown): string {
-  const e = err as { status?: number; code?: string; message?: string };
-  const status = e?.status ? ` ${e.status}` : "";
-  const code = e?.code ? ` ${e.code}` : "";
-  const message = (e?.message || String(err)).replace(/\s+/g, " ").slice(0, 160);
-  return `${provider}${status}${code}: ${message}`;
+/** Provider name, error class, and HTTP status. Never the provider message. */
+export function describeProviderFailure(provider: string, err: unknown): string {
+  const error = err as { name?: unknown; status?: unknown; constructor?: { name?: string } };
+  const rawName = typeof error?.name === "string" && error.name.trim()
+    ? error.name.trim()
+    : typeof error?.constructor?.name === "string"
+      && error.constructor.name
+      && error.constructor.name !== "Object"
+      ? error.constructor.name
+      : "Error";
+  const name = /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(rawName) ? rawName : "Error";
+  const status = typeof error?.status === "number"
+    && Number.isInteger(error.status)
+    && error.status >= 100
+    && error.status <= 599
+    ? error.status
+    : null;
+  return status === null ? `${provider} ${name}` : `${provider} ${name} ${status}`;
 }
 
 function recordOutage(reasons: string[]): void {
   outageRecordedLocally = true;
   const record: AiOutageRecord = { at: new Date().toISOString(), reasons };
   setCachedValue(AI_OUTAGE_CACHE_KEY, record, AI_OUTAGE_TTL_MS);
-  Sentry.captureException(new AiUnavailableError(reasons), {
+  const failure = new AiUnavailableError(reasons);
+  Sentry.captureException(failure, {
     level: "error",
     tags: { area: "ai", providers_tried: String(reasons.length) },
   });
@@ -259,7 +272,7 @@ export async function generateWithFallback(
       recordSuccess();
       return { text, model: `groq-${GROQ_CHAT_MODEL}` };
     } catch (err) {
-      const reason = describeProviderError("groq", err);
+      const reason = describeProviderFailure("groq", err);
       reasons.push(reason);
       console.warn("Groq failed, falling back to TokenRouter:", reason);
     }
@@ -283,7 +296,7 @@ export async function generateWithFallback(
       recordSuccess();
       return { text, model: `tokenrouter-${TOKENROUTER_CHAT_MODEL}` };
     } catch (err) {
-      const reason = describeProviderError("tokenrouter", err);
+      const reason = describeProviderFailure("tokenrouter", err);
       reasons.push(reason);
       console.warn("TokenRouter failed, falling back to OpenAI:", reason);
     }
@@ -308,7 +321,7 @@ export async function generateWithFallback(
       recordSuccess();
       return { text, model: "gpt-4o-mini" };
     } catch (err) {
-      const reason = describeProviderError("openai", err);
+      const reason = describeProviderFailure("openai", err);
       reasons.push(reason);
       console.warn("OpenAI failed:", reason);
     }
@@ -353,7 +366,7 @@ export async function generatePremium(
       recordSuccess();
       return { text, model: "claude-sonnet-4-6" };
     } catch (err) {
-      console.warn("Claude Sonnet failed, falling back to GPT-4o:", describeProviderError("anthropic", err));
+      console.warn("Claude Sonnet failed, falling back to GPT-4o:", describeProviderFailure("anthropic", err));
     }
   }
 
@@ -375,7 +388,7 @@ export async function generatePremium(
       recordSuccess();
       return { text, model: "gpt-4o" };
     } catch (err) {
-      console.warn("GPT-4o failed, falling back to Groq:", describeProviderError("openai", err));
+      console.warn("GPT-4o failed, falling back to Groq:", describeProviderFailure("openai", err));
     }
   }
 
