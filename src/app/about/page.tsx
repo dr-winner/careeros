@@ -3,6 +3,7 @@ import Link from "next/link";
 export const metadata = {
   title: "About — CareerOS",
   description: "CareerOS is an AI-powered job search platform built for African job seekers, starting with Ghana.",
+  alternates: { canonical: "/about" },
 };
 
 export default function AboutPage() {

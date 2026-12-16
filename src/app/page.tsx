@@ -8,6 +8,32 @@ import AuthCheck from "./components/auth-check";
 import PublicFooter from "./components/public-footer";
 import styles from "./components/public-ui.module.css";
 
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebApplication",
+      name: "CareerOS",
+      url: "https://careeros.live",
+      applicationCategory: "BusinessApplication",
+      operatingSystem: "Web",
+      description:
+        "Paste a job advert and your CV to see what matches and what to improve. Free to try without an account. Built for job seekers in Ghana and beyond.",
+      isAccessibleForFree: true,
+      offers: {
+        "@type": "Offer",
+        price: "0",
+        priceCurrency: "GHS",
+      },
+    },
+    {
+      "@type": "Organization",
+      name: "CareerOS",
+      url: "https://careeros.live",
+    },
+  ],
+};
+
 export const metadata: Metadata = {
   title: "CareerOS | Check Your CV Against a Job Advert",
   alternates: { canonical: "/" },
@@ -33,6 +59,12 @@ export const metadata: Metadata = {
 export default function Home() {
   return (
     <div className={styles.site}>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(structuredData).replace(/</g, "\\u003c"),
+        }}
+      />
       <Nav />
       <AuthCheck>
         <main id="main-content">

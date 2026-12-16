@@ -1,6 +1,9 @@
 import Link from "next/link";
 
-export const metadata = { title: "Terms of Service – CareerOS" };
+export const metadata = {
+  title: "Terms of Service – CareerOS",
+  alternates: { canonical: "/terms" },
+};
 
 export default function TermsPage() {
   return (
