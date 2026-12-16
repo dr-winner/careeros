@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 
 export const runtime = "edge";
-export const alt = "CareerOS — Your AI Career Agent";
+export const alt = "CareerOS — Check your CV against a job advert. Free, no account needed.";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -85,29 +85,30 @@ export default function Image() {
         {/* Main headline */}
         <h1
           style={{
-            fontSize: 64,
+            fontSize: 54,
             fontWeight: 800,
             color: "#ffffff",
             textAlign: "center",
             margin: "0 0 16px",
             lineHeight: 1.1,
             letterSpacing: "-1px",
+            maxWidth: 980,
           }}
         >
-          Your AI Career Agent
+          Check your CV against a job advert
         </h1>
 
         <p
           style={{
-            fontSize: 24,
+            fontSize: 28,
             color: "#a1a1aa",
             textAlign: "center",
             margin: "0 0 48px",
-            maxWidth: 700,
+            maxWidth: 800,
             lineHeight: 1.4,
           }}
         >
-          Stop applying blind. Know your fit before you apply.
+          Free, no account needed.
         </p>
 
         {/* Stats row */}

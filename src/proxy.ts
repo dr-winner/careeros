@@ -13,6 +13,10 @@ const isPublicRoute = createRouteMatcher([
   "/employers(.*)",
   "/robots.txt",
   "/sitemap.xml",
+  // No file extension, so the matcher runs. Signed-out image fetches are not
+  // document navigations, and auth.protect() rewrites them to the 404 page.
+  "/opengraph-image(.*)",
+  "/twitter-image(.*)",
   "/.well-known(.*)",
   "/monitoring(.*)",
   "/api/cron(.*)",

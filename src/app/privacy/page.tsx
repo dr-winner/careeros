@@ -1,6 +1,9 @@
 import Link from "next/link";
 
-export const metadata = { title: "Privacy Policy – CareerOS" };
+export const metadata = {
+  title: "Privacy Policy – CareerOS",
+  alternates: { canonical: "/privacy" },
+};
 
 export default function PrivacyPage() {
   return (
