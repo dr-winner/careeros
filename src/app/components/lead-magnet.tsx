@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { clearLegacyFitPreview, FIT_PREVIEW_KEY, saveFitPreview } from "@/lib/fit-journey";
+import { clearFitHandoff, saveFitHandoff } from "@/lib/fit-handoff";
 import { shouldShowFitGap } from "@/lib/fit-preview-view";
 import Link from "next/link";
-import { Show } from "@clerk/nextjs";
+import { useAuth } from "@clerk/nextjs";
 import { usePostHog } from "posthog-js/react";
 import styles from "./public-ui.module.css";
 
@@ -32,6 +33,7 @@ const EXAMPLE_RESULT: PreviewResult = {
 
 export default function LeadMagnet() {
   const posthog = usePostHog();
+  const { isLoaded: authLoaded, isSignedIn } = useAuth();
   const [step, setStep] = useState<"job" | "cv" | "result">("job");
   const [jobText, setJobText] = useState("");
   const [cvText, setCvText] = useState("");
@@ -39,6 +41,8 @@ export default function LeadMagnet() {
   const [error, setError] = useState("");
   const [result, setResult] = useState<PreviewResult | null>(null);
   const [isExample, setIsExample] = useState(false);
+  const [carryNote, setCarryNote] = useState("");
+  const [carryHref, setCarryHref] = useState("");
   const focusTarget = useRef<HTMLElement | null>(null);
   const previousStep = useRef(step);
   const startedInput = useRef(false);
@@ -61,6 +65,8 @@ export default function LeadMagnet() {
     }
     if (loading) return;
     setError("");
+    setCarryNote("");
+    try { clearFitHandoff(sessionStorage); } catch { /* storage may be disabled */ }
     setLoading(true);
     posthog?.capture("fit_preview_started");
     try {
@@ -98,6 +104,8 @@ export default function LeadMagnet() {
     setStep("job");
     setResult(null);
     setError("");
+    setCarryNote("");
+    try { clearFitHandoff(sessionStorage); } catch { /* storage can be disabled */ }
     if (isExample) {
       setIsExample(false);
       return;
@@ -105,6 +113,22 @@ export default function LeadMagnet() {
     setJobText("");
     setCvText("");
     try { sessionStorage.removeItem(FIT_PREVIEW_KEY); } catch { /* storage can be disabled */ }
+  };
+
+  const rememberForAccount = (destination: "sign-up" | "sign-in" | "dashboard") =>
+    (event: MouseEvent<HTMLAnchorElement>) => {
+      let kept = false;
+      try { kept = saveFitHandoff(sessionStorage, cvText, jobText); } catch { kept = false; }
+      if (destination === "sign-up") posthog?.capture("fit_preview_signup_clicked");
+      if (destination === "sign-in") posthog?.capture("fit_preview_signin_clicked");
+      if (kept) return;
+      event.preventDefault();
+      setCarryHref(destination === "dashboard" ? "/dashboard" : destination === "sign-in" ? "/sign-in" : "/sign-up");
+      setCarryNote("This browser couldn’t keep the text. You can still continue, and paste it again after sign-in.");
+    };
+
+  const abandonHandoff = () => {
+    try { clearFitHandoff(sessionStorage); } catch { /* storage may be disabled */ }
   };
 
   return (
@@ -152,7 +176,7 @@ export default function LeadMagnet() {
                       posthog?.capture("fit_input_focused");
                     }
                   }}
-                  onChange={(event) => { setJobText(event.target.value); if (error) setError(""); }} />
+                  onChange={(event) => { setJobText(event.target.value); if (error) setError(""); abandonHandoff(); }} />
                 {error && <p id="fit-error" role="alert" className={styles.fieldError}>{error}</p>}
                 <div className={styles.actions}>
                   <button type="submit" className={styles.button}>Next: Add your CV <span aria-hidden="true">→</span></button>
@@ -162,6 +186,7 @@ export default function LeadMagnet() {
                     setResult(EXAMPLE_RESULT);
                     setStep("result");
                     posthog?.capture("fit_example_opened");
+                    abandonHandoff();
                   }}>Try a sample result</button>
                 </div>
               </form>
@@ -176,7 +201,7 @@ export default function LeadMagnet() {
                   ref={(element) => { focusTarget.current = element; }}
                   placeholder="Paste your CV text here…"
                   onChange={(event) => { setCvText(event.target.value); if (error) setError(""); }} />
-                <p id="fit-privacy" className={styles.fieldMeta}>You can omit names, contact details, and addresses. Text is sent for scoring but isn’t carried over after sign-up. <Link href="/privacy" className={styles.inlineLink}>Privacy</Link></p>
+                <p id="fit-privacy" className={styles.fieldMeta}>You can omit names, contact details, and addresses. The text is sent for scoring. This tab keeps it only if you choose an account from the result. <Link href="/privacy" className={styles.inlineLink}>Privacy</Link></p>
                 {error && <p id="fit-error" role="alert" className={styles.fieldError}>{error}</p>}
                 <div className={styles.actions}>
                   <button type="button" className={styles.secondary} disabled={loading} onClick={() => { setStep("job"); setError(""); }}>← Back</button>
@@ -213,14 +238,20 @@ export default function LeadMagnet() {
                 )}
                 <div className={styles.actions}>
                   <button type="button" onClick={startOver} className={isExample ? styles.button : styles.secondary}>{isExample ? "Check my own fit" : "Check another role"}</button>
-                  {!isExample && (
-                    <Show when="signed-in" fallback={<Link href="/sign-up" onClick={() => posthog?.capture("fit_preview_signup_clicked")} className={styles.button}>Continue with a free account</Link>}>
-                      <Link href="/dashboard" className={styles.button}>Open my dashboard</Link>
-                    </Show>
-                  )}
+                  {!isExample && (authLoaded && isSignedIn ? (
+                    <Link href="/dashboard" onClick={rememberForAccount("dashboard")} className={styles.button}>Save this check on my account</Link>
+                  ) : (
+                    <>
+                      <Link href="/sign-up" onClick={rememberForAccount("sign-up")} className={styles.button}>Continue with a free account</Link>
+                      <Link href="/sign-in" onClick={rememberForAccount("sign-in")} className={styles.secondary}>Sign in</Link>
+                    </>
+                  ))}
                 </div>
+                {carryNote && (
+                  <p role="alert" className={styles.fieldError}>{carryNote} {carryHref && <Link href={carryHref} className={styles.inlineLink}>Continue without keeping the text</Link>}</p>
+                )}
                 {!isExample && (
-                  <p className={styles.fieldMeta}>Your CV and advert text won’t carry over after sign-up. <a href={`https://api.whatsapp.com/send?text=${encodeURIComponent("Check how your CV fits a job advert. Free, no account needed: https://careeros.live/cv-fit-check?utm_source=whatsapp&utm_medium=share#fit-check")}`} target="_blank" rel="noopener noreferrer" className={styles.inlineLink} onClick={() => posthog?.capture("fit_preview_shared", { channel: "whatsapp" })}>Share the free tool on WhatsApp</a></p>
+                  <p className={styles.fieldMeta}>No account is required for this report. If you continue, this tab keeps the CV and advert until you save them or leave. If you do not continue, they are not kept. <a href={`https://api.whatsapp.com/send?text=${encodeURIComponent("Check how your CV fits a job advert. Free, no account needed: https://careeros.live/cv-fit-check?utm_source=whatsapp&utm_medium=share#fit-check")}`} target="_blank" rel="noopener noreferrer" className={styles.inlineLink} onClick={() => posthog?.capture("fit_preview_shared", { channel: "whatsapp" })}>Share the free tool on WhatsApp</a></p>
                 )}
               </div>
             )}

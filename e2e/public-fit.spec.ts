@@ -3,6 +3,16 @@ import { expect, test } from "@playwright/test";
 const jobText = "Data Analyst: build and present weekly KPI dashboards using Excel, SQL and Power BI. Clean incoming sales data and explain results to the regional operations teams.";
 const cvText = "Analyst with experience analysing sales data, writing SQL queries and creating weekly reports in Excel. I also helped an operations team use the numbers to identify stock gaps across retail sites.";
 
+test.beforeEach(async ({ page, baseURL }) => {
+  const origin = new URL(baseURL || "http://localhost:3000").origin;
+  await page.context().addCookies([{ name: "__clerk_db_jwt", value: "testjwt", url: origin }]);
+  await page.route("**/*", async (route) => {
+    const host = new URL(route.request().url()).host;
+    if (/clerk|sentry|posthog/i.test(host)) return route.abort();
+    return route.continue();
+  });
+});
+
 test("the sample is labeled, free, and never calls the scorer or carries a result", async ({ page }) => {
   let calls = 0;
   await page.route("**/api/fit-preview", (route) => { calls++; return route.abort(); });
@@ -14,6 +24,7 @@ test("the sample is labeled, free, and never calls the scorer or carries a resul
   await expect(page.getByRole("link", { name: "Continue with a free account" })).toHaveCount(0);
   await expect.poll(() => calls).toBe(0);
   expect(await page.evaluate(() => sessionStorage.getItem("careeros_fit_summary_v1"))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem("careeros_fit_handoff_v1"))).toBeNull();
   await page.getByRole("button", { name: "Check my own fit" }).click();
   await expect(page.getByRole("textbox", { name: "Job advert", exact: true })).toBeFocused();
 });
@@ -46,6 +57,59 @@ test("the paste flow preserves both fields after a retryable error and presents 
   const share = await page.getByRole("link", { name: "Share the free tool on WhatsApp" }).getAttribute("href");
   expect(decodeURIComponent(share ?? "")).toContain("https://careeros.live/cv-fit-check?");
   expect(decodeURIComponent(share ?? "")).not.toContain("78%");
+});
+
+test("continuing to an account keeps the paste in this tab and out of the address", async ({ page }) => {
+  await page.route("**/*", async (route) => {
+    const host = new URL(route.request().url()).host;
+    if (/clerk|sentry|posthog/i.test(host)) return route.abort();
+    if (route.request().url().includes("/api/fit-preview")) {
+      return route.fulfill({ status: 200, json: {
+        fitScore: 78,
+        verdict: "Good fit",
+        matchedSkills: ["Excel", "SQL"],
+        missingCount: 1,
+        teaser: "The CV doesn’t show Power BI.",
+        edit: null,
+        suggestion: "If you have used Power BI, add a bullet naming the dashboard and who used it.",
+      } });
+    }
+    return route.continue();
+  });
+  await page.goto("/cv-fit-check");
+  await page.getByRole("textbox", { name: "Job advert", exact: true }).fill(jobText);
+  await page.getByRole("button", { name: /Next: Add your CV/ }).click();
+  await page.getByLabel("CV text").fill(cvText);
+  await page.getByRole("button", { name: /score my fit/i }).click();
+  await expect(page.getByRole("heading", { name: "Good fit" })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 800 });
+  const width = await page.evaluate(() => ({
+    viewport: window.innerWidth,
+    site: document.documentElement.scrollWidth,
+  }));
+  expect(width.site).toBeLessThanOrEqual(width.viewport);
+  expect(await page.evaluate(() => sessionStorage.getItem("careeros_fit_handoff_v1"))).toBeNull();
+  await expect(page.getByText("If you do not continue, they are not kept.")).toBeVisible();
+
+  await page.getByRole("link", { name: "Continue with a free account" }).click();
+  await expect(page).toHaveURL(/\/sign-up/);
+  const address = decodeURIComponent(page.url());
+  expect(address).not.toContain("Power BI");
+  expect(address).not.toContain("stock gaps");
+  const stored = JSON.parse(await page.evaluate(() => sessionStorage.getItem("careeros_fit_handoff_v1") || "null"));
+  expect(stored.cvText).toBe(cvText);
+  expect(stored.jobText).toBe(jobText);
+  expect(stored.expiresAt).toBeGreaterThan(Date.now());
+  expect(Object.keys(stored).sort()).toEqual(["cvText", "expiresAt", "jobText"]);
+
+  await page.goBack();
+  const another = page.getByRole("button", { name: "Check another role" });
+  if (await another.count()) {
+    await another.click();
+  } else {
+    await page.getByRole("textbox", { name: "Job advert", exact: true }).fill("A different fictional advert.");
+  }
+  expect(await page.evaluate(() => sessionStorage.getItem("careeros_fit_handoff_v1"))).toBeNull();
 });
 
 test("a gap still shows when the count is zero and the edit is specific", async ({ page }) => {

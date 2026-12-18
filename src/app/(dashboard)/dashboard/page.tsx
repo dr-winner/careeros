@@ -1,6 +1,8 @@
 "use client";
 
-import { clearLegacyFitPreview, readFitPreview, type FitPreviewSummary } from "@/lib/fit-journey";
+import { clearLegacyFitPreview, FIT_PREVIEW_KEY, readFitPreview, type FitPreviewSummary } from "@/lib/fit-journey";
+import { clearFitHandoff, dropFitHandoffText, readFitHandoff, type FitHandoff } from "@/lib/fit-handoff";
+import FitHandoffCard from "@/app/components/fit-handoff-card";
 
 import { useState, useEffect, useRef } from "react";
 import { useUser } from "@clerk/nextjs";
@@ -70,16 +72,49 @@ export default function DashboardPage() {
   } | null>(null);
   // Instant-check result carried over from the landing page, if any
   const [previewCarry, setPreviewCarry] = useState<FitPreviewSummary | null>(null);
+  const [handoff, setHandoff] = useState<FitHandoff | null>(null);
+  const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const handoffLoadedFor = useRef<string | null>(null);
+  const heldForHandoff = useRef(false);
 
   useEffect(() => {
-    const t = setTimeout(() => {
-      try { clearLegacyFitPreview(localStorage); } catch {}
-      try { setPreviewCarry(userId ? readFitPreview(sessionStorage, Date.now(), userId) : null); } catch {
+    if (!userId || handoffLoadedFor.current === userId) return;
+    const accountId = userId;
+    const timer = setTimeout(() => {
+      if (handoffLoadedFor.current === accountId) return;
+      handoffLoadedFor.current = accountId;
+      try {
+        clearLegacyFitPreview(localStorage);
+        const nextHandoff = readFitHandoff(sessionStorage, Date.now(), accountId);
+        if (nextHandoff) heldForHandoff.current = true;
+        setHandoff(nextHandoff);
+        setPreviewCarry(readFitPreview(sessionStorage, Date.now(), accountId));
+      } catch {
+        setHandoff(null);
         setPreviewCarry(null);
       }
     }, 0);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [userId]);
+
+  useEffect(() => {
+    if (!isLoaded || !isUserLoaded || !userId) return;
+    const accountId = userId;
+    const complete = user?.publicMetadata?.onboardingComplete === true;
+    const timer = setTimeout(() => {
+      const onboardingOpen = !complete && !hasCompletedOnboardingLocally(accountId);
+      setNeedsOnboarding(onboardingOpen);
+      if (!onboardingOpen || heldForHandoff.current) return;
+      let stored: FitHandoff | null = null;
+      try { stored = readFitHandoff(sessionStorage, Date.now(), accountId); } catch { stored = null; }
+      if (stored) {
+        heldForHandoff.current = true;
+        return;
+      }
+      router.replace("/guided-onboarding");
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isLoaded, isUserLoaded, userId, router, user?.publicMetadata?.onboardingComplete]);
 
   useEffect(() => {
     if (!previewCarry) return;
@@ -91,12 +126,14 @@ export default function DashboardPage() {
   }, [previewCarry, userId]);
 
   useEffect(() => {
-    if (isLoaded && isUserLoaded && userId &&
-        user?.publicMetadata?.onboardingComplete !== true &&
-        !hasCompletedOnboardingLocally(userId)) {
-      router.replace("/guided-onboarding");
-    }
-  }, [isLoaded, isUserLoaded, userId, router, user?.publicMetadata?.onboardingComplete]);
+    if (!handoff?.expiresAt) return;
+    const timeout = setTimeout(() => {
+      try { clearFitHandoff(sessionStorage); } catch { /* storage may be disabled */ }
+      setHandoff(null);
+      if (needsOnboarding) router.replace("/guided-onboarding");
+    }, Math.max(0, handoff.expiresAt - Date.now() + 1));
+    return () => clearTimeout(timeout);
+  }, [handoff?.expiresAt, needsOnboarding, router]);
 
   useEffect(() => {
     if (!isLoaded || !userId) return;
@@ -254,6 +291,32 @@ export default function DashboardPage() {
           </button>
         </div>
 
+        {handoff && (
+          <FitHandoffCard
+            cvText={handoff.cvText}
+            jobText={handoff.jobText}
+            fitScore={previewCarry?.fitScore ?? null}
+            needsOnboarding={needsOnboarding}
+            onCvSaved={() => {
+              try { dropFitHandoffText(sessionStorage, "cv", Date.now(), userId ?? undefined); } catch { /* keep the on-screen confirmation */ }
+              setHandoff((current) => current ? { ...current, cvText: "" } : current);
+            }}
+            onAlertSaved={() => {
+              try { dropFitHandoffText(sessionStorage, "job", Date.now(), userId ?? undefined); } catch { /* keep the on-screen confirmation */ }
+              setHandoff((current) => current ? { ...current, jobText: "" } : current);
+            }}
+            onDismiss={() => {
+              try {
+                clearFitHandoff(sessionStorage);
+                sessionStorage.removeItem(FIT_PREVIEW_KEY);
+              } catch { /* storage may be disabled */ }
+              setHandoff(null);
+              setPreviewCarry(null);
+              if (needsOnboarding) router.replace("/guided-onboarding");
+            }}
+          />
+        )}
+
         {/* AI Next Best Action */}
         <div className="animate-fade-up delay-100 agent-card border-l-4 border-l-purple-500/60 bg-purple-500/5 p-5">
           {/* Hidden on mobile — overlaps the card title on narrow screens */}
@@ -406,7 +469,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Instant-check carryover: greet with their score, close the loop */}
-        {previewCarry && (
+        {previewCarry && !handoff && (
           <div className="animate-fade-up delay-100 rounded-2xl border border-cyan-500/25 bg-gradient-to-br from-cyan-500/[0.08] to-purple-500/[0.05] p-5">
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div>
