@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { getTransactionStatus, initiateTransfer, isMoolreConfigured } from "@/lib/moolre";
 import { readEnv } from "@/lib/env";
@@ -38,27 +39,21 @@ export async function processReferralReward(newPremiumUserId: string): Promise<v
     // Self-referral guard: never credit a user for their own upgrade.
     if (referral.referrerId === newPremiumUserId) return;
 
-    // Claim the referral atomically — the updateMany count tells us whether
-    // this invocation won the race (webhook + manual verify can both fire).
-    const claimed = await prisma.referral.updateMany({
-      where: { id: referral.id, status: { in: ["pending", "engaged"] } },
-      data: { status: "converted", convertedAt: new Date() },
-    });
-    if (claimed.count === 0) return;
-
     const amount = getReferralRewardAmount();
-
-    const [, referrer] = await prisma.$transaction([
-      prisma.referral.update({
-        where: { id: referral.id },
-        data: { rewardStatus: "credited", rewardAmount: amount },
-      }),
-      prisma.user.update({
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    const referrer = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.referral.updateMany({
+        where: { id: referral.id, status: { in: ["pending", "engaged"] } },
+        data: { status: "converted", convertedAt: new Date(), rewardStatus: "credited", rewardAmount: amount },
+      });
+      if (!claimed.count) return null;
+      return tx.user.update({
         where: { id: referral.referrerId },
         data: { earningsBalance: { increment: amount } },
         select: { email: true, fullName: true, phone: true, earningsBalance: true },
-      }),
-    ]);
+      });
+    });
+    if (!referrer) return;
 
     // The "you just made money" moment — the strongest share trigger we
     // have, delivered on both channels.
@@ -86,17 +81,18 @@ export type WithdrawalResult =
 // this caller wins the race to flip the row out of "processing" — a
 // concurrent finalize/request path can never double-credit real cash.
 async function refundWithdrawal(withdrawalId: string, userId: string, amount: number): Promise<boolean> {
-  const flipped = await prisma.withdrawal.updateMany({
-    where: { id: withdrawalId, status: "processing" },
-    data: { status: "failed" },
+  return prisma.$transaction(async (tx) => {
+    const flipped = await tx.withdrawal.updateMany({
+      where: { id: withdrawalId, userId, status: "processing" },
+      data: { status: "failed" },
+    });
+    if (flipped.count !== 1) return false;
+    await tx.user.update({
+      where: { id: userId },
+      data: { earningsBalance: { increment: amount } },
+    });
+    return true;
   });
-  if (flipped.count !== 1) return false;
-
-  await prisma.user.update({
-    where: { id: userId },
-    data: { earningsBalance: { increment: amount } },
-  });
-  return true;
 }
 
 // Send the user's full earnings balance to their verified MoMo wallet.
@@ -122,74 +118,70 @@ export async function requestWithdrawal(userId: string): Promise<WithdrawalResul
     return { ok: false, error: `Minimum withdrawal is GHS ${MIN_WITHDRAWAL_GHS}.` };
   }
 
-  // Atomic deduction: only succeeds if the balance still covers the amount.
-  const deducted = await prisma.user.updateMany({
-    where: { id: userId, earningsBalance: { gte: amount } },
-    data: { earningsBalance: { decrement: amount } },
+  // Record and reserve funds atomically before the provider call. Never
+  // submit this transfer a second time, even if the first response is lost.
+  const momoNumber = user.momoNumber;
+  const txRef = `wd-${randomUUID()}`;
+  const withdrawal = await prisma.$transaction(async (tx) => {
+    const deducted = await tx.user.updateMany({
+      where: { id: userId, earningsBalance: { gte: amount } },
+      data: { earningsBalance: { decrement: amount } },
+    });
+    if (!deducted.count) return null;
+    return tx.withdrawal.create({
+      data: { userId, amount, txRef, momoNumber },
+    });
   });
-  if (deducted.count === 0) {
-    return { ok: false, error: "Balance changed — please refresh and try again." };
-  }
+  if (!withdrawal) return { ok: false, error: "Balance changed — please refresh and try again." };
 
-  const txRef = `wd-${userId.slice(-10)}-${Date.now()}`;
-  const withdrawal = await prisma.withdrawal.create({
-    data: { userId, amount, txRef, momoNumber: user.momoNumber },
-  });
-
+  let finalStatus: number | null = null;
   try {
     const transfer = await initiateTransfer({
-      amount: String(amount),
+      amount: amount.toFixed(2),
       receiver: user.momoNumber,
       channel: user.momoChannel,
       externalref: txRef,
       reference: "CareerOS referral earnings",
     });
-
-    if (!transfer.initiated) {
-      // Transfer rejected outright — refund the balance (guarded).
-      await refundWithdrawal(withdrawal.id, userId, amount);
-      console.error(`Withdrawal failed: ref=${txRef} code=${transfer.code}`);
-      return { ok: false, error: "Transfer could not be completed. Your balance was not affected." };
+    if (transfer.settled) finalStatus = 1;
+  } catch (error) {
+    // A timeout is not a failure: the provider may still pay.
+    console.error("Withdrawal initiation status unknown:", error);
+  }
+  if (finalStatus !== 1) {
+    try {
+      finalStatus = (await getTransactionStatus(txRef)).txstatus;
+    } catch {
+      // Reconcile the same reference later. Do not release funds on silence.
     }
+  }
 
-    let status: "paid" | "processing" = "processing";
-    if (transfer.settled) {
-      status = "paid";
-    } else {
-      const check = await getTransactionStatus(txRef).catch(() => ({ txstatus: null }));
-      if (check.txstatus === 1) status = "paid";
-      if (check.txstatus === 2) {
-        await refundWithdrawal(withdrawal.id, userId, amount);
-        return { ok: false, error: "Transfer failed on the network. Your balance was not affected." };
-      }
+  try {
+    if (finalStatus === 2 && await refundWithdrawal(withdrawal.id, userId, amount)) {
+      return { ok: false, error: "Transfer failed on the network. Your balance was restored." };
     }
-
-    if (status === "paid") {
-      // Guarded flip: only mark paid if still processing (a concurrent
-      // finalize may have already resolved this row).
-      await prisma.withdrawal.updateMany({
-        where: { id: withdrawal.id, status: "processing" },
+    if (finalStatus === 1) {
+      const paid = await prisma.withdrawal.updateMany({
+        where: { id: withdrawal.id, userId, status: "processing" },
         data: { status: "paid", paidAt: new Date() },
       });
+      if (paid.count) {
+        await sendWithdrawalEmail(user.email, user.fullName, amount, user.momoNumber).catch(() => {});
+        return { ok: true, amount, status: "paid" };
+      }
     }
-
-    const posthog = getPostHogClient();
-    posthog.capture({
-      distinctId: userId,
-      event: "earnings_withdrawn",
-      properties: { amount_ghs: amount, status },
+    const current = await prisma.withdrawal.findUnique({
+      where: { id: withdrawal.id },
+      select: { status: true },
     });
-
-    // Receipt email closes the loop (MoMo's own credit alert covers SMS,
-    // so no SMS here — don't burn credits duplicating the network's).
-    await sendWithdrawalEmail(user.email, user.fullName, amount, user.momoNumber).catch(() => {});
-
-    return { ok: true, amount, status };
+    if (current?.status === "paid") return { ok: true, amount, status: "paid" };
+    if (current?.status === "failed") {
+      return { ok: false, error: "Transfer failed on the network. Your balance was restored." };
+    }
   } catch (error) {
-    console.error(`Withdrawal error for ${txRef}:`, error);
-    await refundWithdrawal(withdrawal.id, userId, amount).catch(() => {});
-    return { ok: false, error: "Something went wrong. Your balance was not affected." };
+    console.error("Withdrawal reconciliation will retry:", error);
   }
+  return { ok: true, amount, status: "processing" };
 }
 
 // Resolve withdrawals stuck in "processing" by checking the transfer's

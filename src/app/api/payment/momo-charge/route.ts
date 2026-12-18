@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
+import { createPaymentReceipt, findPaymentReceipt } from "@/lib/subscription";
 import { prisma } from "@/lib/db";
 import { initiateMomoPayment, isValidMomoChannel } from "@/lib/moolre";
 import { getZodErrorMessage } from "@/lib/validation";
@@ -14,11 +15,6 @@ import { checkRateLimit, getRateLimitHeaders, RATE_LIMITS } from "@/lib/ratelimi
 const AMOUNTS: Record<string, string> = {
   monthly: process.env.MOOLRE_MONTHLY_AMOUNT || "25",
   annual:  process.env.MOOLRE_ANNUAL_AMOUNT  || "199",
-};
-
-const PLAN_CODE: Record<string, string> = {
-  monthly: "m",
-  annual:  "a",
 };
 
 const momoChargeSchema = z.object({
@@ -69,23 +65,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    if (user.isPremium && (user.subscriptionStatus === "active" || !user.subscriptionStatus)) {
+    if (user.isPremium && (user.subscriptionStatus === "active" || user.subscriptionStatus === "lifetime" || !user.subscriptionStatus)) {
       return NextResponse.json({ error: "Already premium" }, { status: 400 });
     }
 
-    // Reuse the ref from the OTP-triggering request when resubmitting
-    // with a code; ownership-checked so nobody can replay another user's
-    // reference. Otherwise mint a fresh one.
-    const refPrefix = `co-${user.id}-${PLAN_CODE[plan]}-`;
-    const externalref =
-      otpcode && ref && ref.startsWith(refPrefix)
-        ? ref
-        : `${refPrefix}${Date.now()}`;
+    const receipt = otpcode && ref ? await findPaymentReceipt(ref) : null;
+    if (otpcode && (!receipt || receipt.userId !== user.id || receipt.billingCycle !== plan || receipt.appliedAt)) {
+      return NextResponse.json({ error: "That payment session is unavailable. Start a new payment." }, { status: 400 });
+    }
+    const externalref = receipt?.externalRef ?? await createPaymentReceipt(user.id, plan, AMOUNTS[plan]);
 
     const result = await initiateMomoPayment({
       payer: phone,
       channel,
-      amount: AMOUNTS[plan],
+      amount: receipt ? Number(receipt.expectedAmount).toFixed(2) : AMOUNTS[plan],
       externalref,
       reference: `CareerOS ${plan} plan`,
       otpcode,

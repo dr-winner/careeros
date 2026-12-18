@@ -34,7 +34,7 @@ export async function POST() {
       message:
         result.status === "paid"
           ? `GHS ${result.amount} sent to your MoMo!`
-          : `GHS ${result.amount} is on its way to your MoMo — it settles within a few minutes.`,
+          : `GHS ${result.amount} is reserved while we confirm your MoMo transfer. Check your referrals page for the latest balance.`,
     });
   } catch (error) {
     console.error("Withdrawal route error:", error);

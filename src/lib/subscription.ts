@@ -1,82 +1,85 @@
+import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { processReferralReward } from "@/lib/referral-reward";
 import { sendPremiumActivatedEmail } from "@/lib/transactional-emails";
 import { smsPremiumActivated } from "@/lib/notify-sms";
 
-// Parse externalref formats:
-//   new: co-{userId}-{planCode}-{timestamp}  (planCode = "m" | "a")
-//   legacy: co-{userId}-{timestamp}          (treated as lifetime)
-export function parseExternalRef(ref: string): {
-  userId: string | null;
-  billingCycle: "monthly" | "annual" | "lifetime";
-} {
-  if (!ref.startsWith("co-")) return { userId: null, billingCycle: "monthly" };
+type Plan = "monthly" | "annual" | "lifetime";
+type Receipt = { externalRef: string; userId: string; billingCycle: Plan; expectedAmount: number; appliedAt: Date | null };
 
-  const parts = ref.split("-");
-  // parts[0] = "co", parts[1] = userId (cuid, no hyphens)
-  const userId = parts[1] || null;
-
-  if (parts.length === 4) {
-    // New format: co-{userId}-{planCode}-{timestamp}
-    const planCode = parts[2];
-    const billingCycle = planCode === "a" ? "annual" : "monthly";
-    return { userId, billingCycle };
+export async function createPaymentReceipt(userId: string, billingCycle: Exclude<Plan, "lifetime">, configuredAmount: string): Promise<string> {
+  const amount = Number(configuredAmount);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 9999999999.99 || !/^\d+(?:\.\d{1,2})?$/.test(configuredAmount)) {
+    throw new Error("Invalid checkout price");
   }
-
-  // Legacy format: co-{userId}-{timestamp} — one-time lifetime purchase
-  return { userId, billingCycle: "lifetime" };
+  const externalRef = `co-${userId}-${billingCycle === "annual" ? "a" : "m"}-${randomBytes(12).toString("hex")}`;
+  await prisma.$executeRaw`
+    INSERT INTO "BillingReceipt" ("externalRef", "userId", "billingCycle", "expectedAmount")
+    VALUES (${externalRef}, ${userId}, ${billingCycle}, ${amount})
+  `;
+  return externalRef;
 }
 
-// Expected GHS per plan — activation asserts the paid amount covers the
-// plan, so a verified-but-underpaid transaction can never grant it.
-// Legacy lifetime refs predate amount encoding, so only status is checked.
-export function expectedPlanAmount(
-  billingCycle: "monthly" | "annual" | "lifetime",
-): number | null {
-  if (billingCycle === "monthly") return parseFloat(process.env.MOOLRE_MONTHLY_AMOUNT || "25");
-  if (billingCycle === "annual") return parseFloat(process.env.MOOLRE_ANNUAL_AMOUNT || "199");
-  return null;
+export async function findPaymentReceipt(externalRef: string): Promise<Receipt | null> {
+  if (!/^co-[a-zA-Z0-9-]{3,100}$/.test(externalRef)) return null;
+  const [row] = await prisma.$queryRaw<Receipt[]>`
+    SELECT "externalRef", "userId", "billingCycle", "expectedAmount"::float8, "appliedAt"
+    FROM "BillingReceipt" WHERE "externalRef" = ${externalRef}
+  `;
+  return row ?? null;
 }
 
-// Compute the next period end date from now
-function periodEnd(billingCycle: "monthly" | "annual" | "lifetime"): Date | null {
-  if (billingCycle === "lifetime") return null;
-  const d = new Date();
-  if (billingCycle === "annual") {
-    d.setFullYear(d.getFullYear() + 1);
-  } else {
-    d.setMonth(d.getMonth() + 1);
-  }
-  return d;
+// Add calendar months, clamping dates that don't exist in the destination month.
+export function periodEnd(start: Date, billingCycle: Exclude<Plan, "lifetime">): Date {
+  const end = new Date(start);
+  const day = end.getUTCDate();
+  end.setUTCDate(1);
+  end.setUTCMonth(end.getUTCMonth() + (billingCycle === "annual" ? 12 : 1));
+  const lastDay = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate();
+  end.setUTCDate(Math.min(day, lastDay));
+  return end;
 }
 
-export async function activateSubscription(
-  userId: string,
-  billingCycle: "monthly" | "annual" | "lifetime",
-): Promise<void> {
-  const isLifetime = billingCycle === "lifetime";
-  const end = periodEnd(billingCycle);
-
-  const user = await prisma.user.update({
-    where: { id: userId },
-    data: {
-      isPremium:          true,
-      premiumSince:       new Date(),
-      subscriptionStatus: isLifetime ? "lifetime" : "active",
-      billingCycle:       isLifetime ? null : billingCycle,
-      currentPeriodEnd:   end,
-    },
-    select: { email: true, fullName: true, phone: true },
+export async function applyPaymentReceipt(externalRef: string): Promise<"applied" | "already_applied" | "lifetime_unchanged"> {
+  const result = await prisma.$transaction(async (tx) => {
+    // Claim by exact reference in the same transaction as entitlement.
+    const [receipt] = await tx.$queryRaw<Receipt[]>`
+      UPDATE "BillingReceipt" SET "appliedAt" = CURRENT_TIMESTAMP
+      WHERE "externalRef" = ${externalRef} AND "appliedAt" IS NULL
+      RETURNING "userId", "billingCycle"
+    `;
+    if (!receipt) return { status: "already_applied" } as const;
+    // Serialize two distinct successful payments for the same account.
+    const [existing] = await tx.$queryRaw<{ subscriptionStatus: string | null; currentPeriodEnd: Date | null }[]>`
+      SELECT "subscriptionStatus", "currentPeriodEnd" FROM "User"
+      WHERE "id" = ${receipt.userId} FOR UPDATE
+    `;
+    if (!existing) throw new Error("Billing account not found");
+    if (existing.subscriptionStatus === "lifetime") return { status: "lifetime_unchanged" } as const;
+    const now = new Date();
+    const start = existing.currentPeriodEnd && existing.currentPeriodEnd > now ? existing.currentPeriodEnd : now;
+    const lifetime = receipt.billingCycle === "lifetime";
+    const end = receipt.billingCycle === "lifetime" ? null : periodEnd(start, receipt.billingCycle);
+    const user = await tx.user.update({
+      where: { id: receipt.userId },
+      data: {
+        isPremium: true,
+        premiumSince: now,
+        subscriptionStatus: lifetime ? "lifetime" : "active",
+        billingCycle: lifetime ? null : receipt.billingCycle,
+        currentPeriodEnd: end,
+      },
+      select: { id: true, email: true, fullName: true, phone: true },
+    });
+    return { status: "applied", user, billingCycle: receipt.billingCycle } as const;
   });
-
-  // Receipt + activation nudges on both channels. Awaited (fire-and-forget
-  // can be killed when the serverless invocation ends) but never fatal.
-  await Promise.all([
-    sendPremiumActivatedEmail(user.email, user.fullName, billingCycle).catch(() => {}),
-    smsPremiumActivated(user.phone),
-  ]);
-
-  // Credit the referrer (if any). Never blocks or fails activation —
-  // processReferralReward catches its own errors.
-  await processReferralReward(userId);
+  if (result.status === "applied") {
+    const { user, billingCycle } = result;
+    await Promise.allSettled([
+      sendPremiumActivatedEmail(user.email, user.fullName, billingCycle),
+      smsPremiumActivated(user.phone),
+      processReferralReward(user.id),
+    ]);
+  }
+  return result.status;
 }

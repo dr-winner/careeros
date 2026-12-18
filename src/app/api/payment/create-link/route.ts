@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { createPaymentReceipt } from "@/lib/subscription";
 import { prisma } from "@/lib/db";
 import { checkRateLimit, getRateLimitHeaders, RATE_LIMITS } from "@/lib/ratelimit";
 
@@ -14,12 +15,6 @@ const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || "https://careeros.live").rep
 const AMOUNTS: Record<string, string> = {
   monthly: process.env.MOOLRE_MONTHLY_AMOUNT || "25",
   annual:  process.env.MOOLRE_ANNUAL_AMOUNT  || "199",
-};
-
-// Encoded in externalref as single char: m=monthly, a=annual
-const PLAN_CODE: Record<string, string> = {
-  monthly: "m",
-  annual:  "a",
 };
 
 export async function POST(request: NextRequest) {
@@ -63,9 +58,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Format: co-{userId}-{planCode}-{timestamp}
-    // userId is a cuid (no hyphens), so split("-") is unambiguous
-    const externalref = `co-${user.id}-${PLAN_CODE[plan]}-${Date.now()}`;
+    const externalref = await createPaymentReceipt(user.id, plan, AMOUNTS[plan]);
 
     const res = await fetch(`${MOOLRE_BASE}/embed/link`, {
       method: "POST",
