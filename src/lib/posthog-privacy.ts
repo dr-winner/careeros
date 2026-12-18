@@ -19,6 +19,9 @@ const SENSITIVE_KEYS = new Set([
   "jobdescription",
   "textarea",
   "prompt",
+  "coverletter",
+  "cvdata",
+  "structuredcv",
 ]);
 
 function normalizeKey(key: string): string {
