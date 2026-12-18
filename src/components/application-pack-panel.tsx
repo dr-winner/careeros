@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { toast } from "sonner";
 import { usePostHog } from "posthog-js/react";
 import {
   applicationPackAnalytics,
+  applicationPackIntro,
   assembleApplicationPack,
   assertPackStaysOnDevice,
   formatStructuredCv,
@@ -20,12 +21,18 @@ import {
   type PackStructuredCv,
   type SavedResumeRef,
 } from "@/lib/application-pack";
+import {
+  clearApplicationPackSession,
+  readApplicationPackSession,
+  writeApplicationPackSession,
+} from "@/lib/application-pack-session";
 
 const PackPdf = dynamic(() => import("@/components/application-pack-pdf"), { ssr: false });
 
 type Phase = "idle" | "preparing" | "review" | "approved";
 
 interface ApplicationPackPanelProps {
+  jobId: string;
   jobTitle: string;
   companyName: string;
   jobDescription: string;
@@ -81,6 +88,7 @@ function downloadText(filename: string, text: string) {
 }
 
 export default function ApplicationPackPanel({
+  jobId,
   jobTitle,
   companyName,
   jobDescription,
@@ -90,6 +98,7 @@ export default function ApplicationPackPanel({
 }: ApplicationPackPanelProps) {
   const posthog = usePostHog();
   const preparingRef = useRef(false);
+  const [storageReady, setStorageReady] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [cvBody, setCvBody] = useState("");
   const [cvBaseline, setCvBaseline] = useState("");
@@ -109,6 +118,55 @@ export default function ApplicationPackPanel({
   const capture = (outcome: "prepared" | "approved" | "discarded", pieces: PieceResults) => {
     posthog?.capture("application_pack", applicationPackAnalytics({ ...pieces, outcome }));
   };
+
+  useEffect(() => {
+    try {
+      const stored = readApplicationPackSession(sessionStorage, jobId);
+      if (stored) {
+        setPhase(stored.phase);
+        setCvBody(stored.cvBody);
+        setCvBaseline(stored.cvBaseline);
+        setStructured(stored.structured);
+        setLetter(stored.letter);
+        setCvMessage(stored.cvMessage);
+        setLetterMessage(stored.letterMessage);
+        setResults(stored.results);
+      }
+    } catch {
+      // This tab has no storage. The pack still works until the user leaves.
+    } finally {
+      setStorageReady(true);
+    }
+  }, [jobId]);
+
+  useEffect(() => {
+    if (!storageReady || (phase !== "review" && phase !== "approved") || !results) return;
+    try {
+      writeApplicationPackSession(sessionStorage, jobId, {
+        phase,
+        cvBody,
+        cvBaseline,
+        structured,
+        letter,
+        cvMessage,
+        letterMessage,
+        results,
+      });
+    } catch {
+      // A full tab store must not block reading or editing the pack on screen.
+    }
+  }, [
+    storageReady,
+    jobId,
+    phase,
+    cvBody,
+    cvBaseline,
+    structured,
+    letter,
+    cvMessage,
+    letterMessage,
+    results,
+  ]);
 
   const prepare = async () => {
     if (preparingRef.current || !premiumLoaded) return;
@@ -222,6 +280,7 @@ export default function ApplicationPackPanel({
     const outcome = settleApplicationPack("discard");
     if (outcome.submitted || outcome.contactedEmployer || outcome.persisted) return;
     if (results) capture("discarded", results);
+    try { clearApplicationPackSession(sessionStorage, jobId); } catch { /* the on-screen copy is still dropped */ }
     setPhase("idle");
     setCvBody("");
     setCvBaseline("");
@@ -230,7 +289,7 @@ export default function ApplicationPackPanel({
     setCvMessage(null);
     setLetterMessage(null);
     setResults(null);
-    toast.success("Discarded. Nothing was saved or sent.");
+    toast.success("Discarded. Removed from this tab. Nothing was saved to your account or sent.");
   };
 
   const copyText = async (text: string) => {
@@ -248,8 +307,7 @@ export default function ApplicationPackPanel({
         <div>
           <h2 id="application-pack-heading" className="text-base font-bold text-white">Application pack</h2>
           <p className="text-sm text-zinc-400 mt-1 leading-relaxed max-w-xl">
-            {strong ? "This is a strong match. " : ""}
-            One action prepares a CV tailored to this job and a cover letter. Read both, edit them, then approve or discard them.
+            {applicationPackIntro({ isPremium, premiumLoaded, strong })}
           </p>
         </div>
         <span className="px-2 py-0.5 rounded text-xs bg-zinc-800 text-zinc-300 border border-zinc-700 whitespace-nowrap">
@@ -269,7 +327,7 @@ export default function ApplicationPackPanel({
         </p>
       )}
 
-      {phase === "idle" && (
+      {phase === "idle" && storageReady && (
         <button
           type="button"
           onClick={() => void prepare()}
@@ -294,7 +352,7 @@ export default function ApplicationPackPanel({
           {phase === "approved" && (
             <div className="rounded-xl border border-green-500/30 bg-green-500/10 px-4 py-3" role="status">
               <p className="text-sm text-green-300">
-                Approved for you to copy or download. CareerOS did not submit this application and did not contact {employer}.
+                Approved for you to copy or download. CareerOS did not submit this application and did not contact {employer}. This pack stays in this browser tab until you discard it, sign out, or close the tab.
               </p>
             </div>
           )}
@@ -371,7 +429,7 @@ export default function ApplicationPackPanel({
           {phase === "review" && (
             <p className="text-xs text-zinc-500">
               {somethingReady
-                ? "Approving leaves this pack on this page for you. Nothing is saved to your account and nothing is sent."
+                ? "Approving keeps this pack in this browser tab for this job. Nothing is saved to your account and nothing is sent. Closing the tab or signing out removes it."
                 : "Nothing was written to approve. You can discard this pack."}
             </p>
           )}

@@ -7,6 +7,7 @@ import {
   PACK_GENERATOR_PATHS,
   PACK_REVIEW_ACTIONS,
   applicationPackAnalytics,
+  applicationPackIntro,
   assembleApplicationPack,
   assertPackStaysOnDevice,
   formatStructuredCv,
@@ -224,15 +225,37 @@ describe("application pack never submits", () => {
     const page = readFileSync(path.join(dir, "../app/(dashboard)/jobs/[id]/page.tsx"), "utf8");
     const ui = `${panel}\n${pdf}`;
 
+    const session = readFileSync(path.join(dir, "./application-pack-session.ts"), "utf8");
+    const privacy = readFileSync(path.join(dir, "../app/privacy/page.tsx"), "utf8");
+    const signOut = readFileSync(path.join(dir, "../components/clear-application-pack-on-sign-out.tsx"), "utf8");
+    const dashboard = readFileSync(path.join(dir, "../app/(dashboard)/layout.tsx"), "utf8");
+
     expect(panel).toContain("packGeneratorCalls");
     expect(panel).toContain("settleApplicationPack");
     expect(panel).toContain("assertPackStaysOnDevice");
+    expect(panel).toContain("applicationPackIntro");
+    expect(panel).toContain("readApplicationPackSession");
+    expect(panel).toContain("writeApplicationPackSession");
+    expect(panel).toContain("clearApplicationPackSession");
+    expect(panel).toContain("sessionStorage");
+    expect(panel).not.toContain("One action prepares a CV tailored to this job and a cover letter");
+    expect(panel).toContain("Approving keeps this pack in this browser tab for this job.");
+    expect(panel).not.toContain("leaves this pack on this page");
     expect(ui).not.toContain("/api/applications");
     expect(ui).not.toContain("mailto:");
     expect(ui).not.toContain("localStorage");
-    expect(ui).not.toContain("sessionStorage");
     expect(ui).not.toContain("console.");
+    expect(session).not.toContain("localStorage");
+    expect(session).not.toContain("fetch(");
+    expect(session).not.toContain("prisma");
+    expect(session).not.toContain("console.");
+    expect(signOut).toContain("clearAllApplicationPackSessions(sessionStorage)");
+    expect(signOut).not.toContain("localStorage");
+    expect(dashboard).toContain("clearAllApplicationPackSessions(sessionStorage)");
+    expect(privacy).toContain("an application pack you prepare stays in this browser tab");
+    expect(privacy).toContain("We do not write that draft to your account");
     expect(page).toContain("<ApplicationPackPanel");
+    expect(page).toContain("jobId={job.id}");
     expect(page).toContain("Mark as applied");
     expect(page).not.toContain("application_pack");
   });
@@ -244,5 +267,34 @@ describe("strong match", () => {
     expect(isStrongMatch(79.9)).toBe(false);
     expect(isStrongMatch(null)).toBe(false);
     expect(isStrongMatch(Number.NaN)).toBe(false);
+  });
+});
+
+describe("application pack intro", () => {
+  it("tells a free account that the pack is the cover letter and the tailored CV is Premium", () => {
+    const free = applicationPackIntro({ isPremium: false, premiumLoaded: true, strong: false });
+    expect(free).toBe("One action prepares a cover letter for this job. The tailored CV is Premium. Read the letter, edit it, then approve or discard it.");
+    expect(free).not.toContain("CV tailored to this job and a cover letter");
+    expect(free).not.toContain("Read both");
+
+    const strongFree = applicationPackIntro({ isPremium: false, premiumLoaded: true, strong: true });
+    expect(strongFree.startsWith("This is a strong match. ")).toBe(true);
+    expect(strongFree).toContain("prepares a cover letter");
+    expect(strongFree).not.toContain("CV tailored to this job and a cover letter");
+  });
+
+  it("keeps the Premium intro that prepares both documents", () => {
+    expect(applicationPackIntro({ isPremium: true, premiumLoaded: true, strong: false })).toBe(
+      "One action prepares a CV tailored to this job and a cover letter. Read both, edit them, then approve or discard them.",
+    );
+    expect(applicationPackIntro({ isPremium: true, premiumLoaded: true, strong: true })).toBe(
+      "This is a strong match. One action prepares a CV tailored to this job and a cover letter. Read both, edit them, then approve or discard them.",
+    );
+  });
+
+  it("does not promise a tailored CV before the plan is known", () => {
+    const pending = applicationPackIntro({ isPremium: false, premiumLoaded: false, strong: false });
+    expect(pending).not.toContain("CV tailored to this job and a cover letter");
+    expect(pending).toContain("what your plan includes");
   });
 });

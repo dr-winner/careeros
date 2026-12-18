@@ -23,6 +23,7 @@ const SENSITIVE_KEYS = new Set([
   "textareavalue",
   "prompt",
   "coverletter",
+  "cvbaseline",
   "cvdata",
   "structuredcv",
   "password",
@@ -48,7 +49,7 @@ function normalizeKey(key: string): string {
 }
 
 export function containsSensitivePayload(value: string): boolean {
-  return /["']?(?:job[\s_-]*text|cv[\s_-]*text)["']?\s*[:=]/i.test(value);
+  return /["']?(?:job[\s_-]*text|cv[\s_-]*text|cv[\s_-]*baseline|cover[\s_-]*letter|structured[\s_-]*cv)["']?\s*[:=]/i.test(value);
 }
 
 function scrubUnknown(value: unknown, key?: string): unknown {

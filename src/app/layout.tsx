@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
 import "./globals.css";
+import ClearApplicationPackOnSignOut from "@/components/clear-application-pack-on-sign-out";
 import ServiceWorkerRegistration from "@/components/service-worker-registration";
 import { PostHogProvider } from "@/components/posthog-provider";
 
@@ -63,6 +64,7 @@ export default function RootLayout({
         <body>
           <PostHogProvider>
             <ServiceWorkerRegistration />
+            <ClearApplicationPackOnSignOut />
             {children}
           </PostHogProvider>
         </body>
