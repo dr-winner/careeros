@@ -60,14 +60,16 @@ export async function GET() {
         ]);
       }
 
+      const { fileUrl, ...safeResume } = resume;
       resumesWithText.push({
-        ...resume,
+        ...safeResume,
+        hasOriginalFile: Boolean(fileUrl),
         skills: (same ? raw : clean).map((skillName) => ({ skillName })),
         parsedText: resume.parsedText || "",
       });
     }
 
-    return NextResponse.json({ resumes: resumesWithText });
+    return NextResponse.json({ resumes: resumesWithText }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error("Error fetching resumes:", error);
     return NextResponse.json({ error: "Failed to fetch resumes" }, { status: 500 });
