@@ -38,7 +38,7 @@ describe("scrubSentryEvent", () => {
         cookies: { session: "secret" },
         headers: { "Content-Type": "application/json", Authorization: "Bearer secret", Cookie: "sid=1" },
       },
-      extra: { cvText: cv, note: "kept" },
+      extra: { cvText: cv, coverLetter: cv, cvData: cv, note: "kept" },
       contexts: { payload: { job_text: "advert", nested: { textarea: "pasted" } } },
       breadcrumbs: [
         { category: "ui.input", message: cv, data: { target: "textarea#fit-cv-input" } },
@@ -54,7 +54,12 @@ describe("scrubSentryEvent", () => {
     expect(scrubbed.request?.headers?.Authorization).toBe("[redacted]");
     expect(scrubbed.request?.headers?.Cookie).toBe("[redacted]");
     expect(scrubbed.request?.headers?.["Content-Type"]).toBe("application/json");
-    expect(scrubbed.extra).toMatchObject({ cvText: "[redacted]", note: "kept" });
+    expect(scrubbed.extra).toMatchObject({
+      cvText: "[redacted]",
+      coverLetter: "[redacted]",
+      cvData: "[redacted]",
+      note: "kept",
+    });
     expect(scrubbed.contexts).toMatchObject({
       payload: { job_text: "[redacted]", nested: { textarea: "[redacted]" } },
     });

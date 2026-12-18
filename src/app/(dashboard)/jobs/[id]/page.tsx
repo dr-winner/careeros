@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { toast } from "sonner";
+import ApplicationPackPanel from "@/components/application-pack-panel";
 import CvFitComparison from "@/components/cv-fit-comparison";
 import PaywallModal from "@/components/paywall-modal";
 import { useAnalytics } from "@/lib/analytics";
@@ -52,6 +53,7 @@ export default function JobDetailPage() {
   const [showOptimizeModal, setShowOptimizeModal] = useState(false);
   const [showPaywall, setShowPaywall] = useState(false);
   const [isPremium, setIsPremium] = useState(false);
+  const [premiumLoaded, setPremiumLoaded] = useState(false);
   const [quotaRemaining, setQuotaRemaining] = useState<number | null>(null);
   const [analysisFeedback, setAnalysisFeedback] = useState<"up" | "down" | null>(null);
   const [lowConfidence, setLowConfidence] = useState(false);
@@ -84,7 +86,8 @@ export default function JobDetailPage() {
     fetch("/api/user/premium")
       .then((r) => r.ok ? r.json() : null)
       .then((d) => { if (d?.isPremium !== undefined) setIsPremium(d.isPremium); })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setPremiumLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -477,6 +480,18 @@ export default function JobDetailPage() {
           {[formatDate(job.postedAt), formatLabel(job.employmentType)].filter(Boolean).join(" · ")}
         </div>
       </div>
+
+      {userId && (
+        <ApplicationPackPanel
+          key={job.id}
+          jobTitle={job.title}
+          companyName={job.companyName || ""}
+          jobDescription={stripHtml(job.description)}
+          isPremium={isPremium}
+          premiumLoaded={premiumLoaded}
+          fitScore={fitScore}
+        />
+      )}
 
       {analyzing && (
         <div className="agent-card p-6 animate-fade-up">

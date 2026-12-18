@@ -29,6 +29,22 @@ describe("PostHog privacy", () => {
     expect(kept?.properties).toMatchObject({ jobText: "[redacted]", cvText: "[redacted]", reason: "ok" });
     expect(JSON.stringify(kept)).not.toContain("UNIQUE_CV_MARKER");
 
+    const pack = scrubPostHogCapture(capture("application_pack", {
+      coverLetter: cv,
+      cvData: cv,
+      structuredCv: cv,
+      cv_status: "ready",
+      submitted: false,
+    }));
+    expect(pack?.properties).toMatchObject({
+      coverLetter: "[redacted]",
+      cvData: "[redacted]",
+      structuredCv: "[redacted]",
+      cv_status: "ready",
+      submitted: false,
+    });
+    expect(JSON.stringify(pack)).not.toContain("UNIQUE_CV_MARKER");
+
     const button = scrubPostHogCapture(capture("$autocapture", { $el_text: "Score my fit", $elements_chain: "button" }));
     expect(button?.properties.$el_text).toBe("Score my fit");
 
