@@ -38,7 +38,7 @@ describe("scrubSentryEvent", () => {
         cookies: { session: "secret" },
         headers: { "Content-Type": "application/json", Authorization: "Bearer secret", Cookie: "sid=1" },
       },
-      extra: { cvText: cv, coverLetter: cv, cvData: cv, note: "kept" },
+      extra: { cvText: cv, cvBaseline: cv, coverLetter: cv, cvData: cv, note: "kept" },
       contexts: { payload: { job_text: "advert", nested: { textarea: "pasted" } } },
       breadcrumbs: [
         { category: "ui.input", message: cv, data: { target: "textarea#fit-cv-input" } },
@@ -56,6 +56,7 @@ describe("scrubSentryEvent", () => {
     expect(scrubbed.request?.headers?.["Content-Type"]).toBe("application/json");
     expect(scrubbed.extra).toMatchObject({
       cvText: "[redacted]",
+      cvBaseline: "[redacted]",
       coverLetter: "[redacted]",
       cvData: "[redacted]",
       note: "kept",
@@ -95,5 +96,14 @@ describe("scrubSentryLog", () => {
     } as Log);
     expect(log.message).toBe("[redacted]");
     expect(log.attributes).toMatchObject({ jobText: "[redacted]", provider: "groq" });
+
+    const pack = scrubSentryLog({
+      level: "warn",
+      message: `stored cvBaseline="${cv}"`,
+      attributes: { cvBaseline: cv, outcome: "approved" },
+    } as Log);
+    expect(pack.message).toBe("[redacted]");
+    expect(pack.attributes).toMatchObject({ cvBaseline: "[redacted]", outcome: "approved" });
+    expect(JSON.stringify(pack)).not.toContain("UNIQUE_CV_MARKER");
   });
 });

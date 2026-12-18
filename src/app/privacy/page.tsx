@@ -55,6 +55,7 @@ export default function PrivacyPage() {
         <section>
           <h2 className="text-white font-semibold text-base mb-3">Cookies and local storage</h2>
           <p>Clerk sets cookies to keep you signed in. PostHog sets a first-party cookie to recognise repeat visits. If you arrive through a referral link we store a short-lived cookie so the person who referred you gets credit when you sign up. The browser can remember onboarding progress in local storage. When you run a public fit check, the same tab can keep the score and a requirement count for up to 30 minutes. The job advert and CV text are not included in that saved summary. If you choose to create an account or sign in from that result, the same tab keeps the advert and CV as well, for the same 30 minutes, until you save them, dismiss them, or close the tab. We do not use advertising cookies.</p>
+          <p className="mt-3">On a job page, an application pack you prepare stays in this browser tab, and only for that job. A free account&apos;s pack is the cover letter. A Premium pack also includes the tailored CV. You can leave the page and come back to the same job in this tab without losing it. Refreshing the page keeps it. A new tab does not have it. We do not write that draft to your account, and we do not put it in the page address, our logs, analytics, or error reports. We delete it when you discard the pack, when you sign out, or when you close the tab.</p>
         </section>
 
         <section>

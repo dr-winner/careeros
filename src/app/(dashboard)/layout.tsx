@@ -7,6 +7,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Toaster } from "sonner";
 import Logo from "@/app/components/logo";
+import { clearAllApplicationPackSessions } from "@/lib/application-pack-session";
 
 const navItems = [
   { href: "/dashboard", label: "Dashboard", icon: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6", color: "purple" },
@@ -70,6 +71,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // null = unknown (render nothing) — avoids flashing the upsell at premium users
   const [isPremium, setIsPremium] = useState<boolean | null>(null);
+
+  const leaveAccount = () => {
+    try { clearAllApplicationPackSessions(sessionStorage); } catch { /* storage may be disabled */ }
+    void signOut({ redirectUrl: "/" });
+  };
 
   useEffect(() => {
     if (isLoaded && !userId) {
@@ -200,7 +206,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <span className="text-xs text-zinc-500 font-medium">Account</span>
           </div>
           <button
-            onClick={() => signOut({ redirectUrl: "/" })}
+            onClick={leaveAccount}
             className="w-full group flex items-center gap-3 rounded-lg px-3 py-2 transition-all text-zinc-600 hover:bg-white/5 hover:text-zinc-400 cursor-pointer text-left"
           >
             <div className="h-6 w-6 rounded flex items-center justify-center bg-white/5 group-hover:bg-white/10">
@@ -300,7 +306,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <button
                 onClick={() => {
                   setSidebarOpen(false);
-                  signOut({ redirectUrl: "/" });
+                  leaveAccount();
                 }}
                 className="w-full group flex items-center gap-3 rounded-lg px-3 py-2.5 transition-all text-zinc-500 hover:bg-white/5 hover:text-zinc-300 cursor-pointer text-left"
               >

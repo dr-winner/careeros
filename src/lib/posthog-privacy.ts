@@ -20,6 +20,7 @@ const SENSITIVE_KEYS = new Set([
   "textarea",
   "prompt",
   "coverletter",
+  "cvbaseline",
   "cvdata",
   "structuredcv",
 ]);

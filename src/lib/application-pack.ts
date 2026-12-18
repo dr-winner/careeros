@@ -2,7 +2,11 @@
  * One review step for a job the user is already looking at.
  * The CV rewrite and the cover letter stay on their existing routes.
  * Approving a pack never submits an application, contacts an employer,
- * or writes the drafts to the database.
+ * or writes the drafts to the Resume or CoverLetter tables.
+ * The job page may keep a prepared pack in this tab's session storage
+ * until the user discards it, signs out, or closes the tab.
+ * persistsDocuments means the Resume and CoverLetter tables.
+ * Tab session storage is a separate copy and is not that write.
  */
 
 export const STRONG_MATCH_MIN_SCORE = 80;
@@ -74,6 +78,21 @@ function trimmed(value: string | null | undefined): string {
 /** Same cutoff as the job page "Strong Match" verdict. */
 export function isStrongMatch(fitScore: number | null | undefined): boolean {
   return typeof fitScore === "number" && Number.isFinite(fitScore) && fitScore >= STRONG_MATCH_MIN_SCORE;
+}
+
+const PREMIUM_PACK_INTRO = "One action prepares a CV tailored to this job and a cover letter. Read both, edit them, then approve or discard them.";
+const FREE_PACK_INTRO = "One action prepares a cover letter for this job. The tailored CV is Premium. Read the letter, edit it, then approve or discard it.";
+const UNKNOWN_PLAN_PACK_INTRO = "One action prepares what your plan includes for this job. Read it, edit it, then approve or discard it.";
+
+/** Intro copy for the account that is actually signed in. */
+export function applicationPackIntro(input: {
+  isPremium: boolean;
+  premiumLoaded: boolean;
+  strong: boolean;
+}): string {
+  const lead = input.strong ? "This is a strong match. " : "";
+  if (!input.premiumLoaded) return `${lead}${UNKNOWN_PLAN_PACK_INTRO}`;
+  return `${lead}${input.isPremium ? PREMIUM_PACK_INTRO : FREE_PACK_INTRO}`;
 }
 
 /** Primary saved CV, otherwise the first returned. Matches the cover letter route. */

@@ -31,6 +31,7 @@ describe("PostHog privacy", () => {
 
     const pack = scrubPostHogCapture(capture("application_pack", {
       coverLetter: cv,
+      cvBaseline: cv,
       cvData: cv,
       structuredCv: cv,
       cv_status: "ready",
@@ -38,6 +39,7 @@ describe("PostHog privacy", () => {
     }));
     expect(pack?.properties).toMatchObject({
       coverLetter: "[redacted]",
+      cvBaseline: "[redacted]",
       cvData: "[redacted]",
       structuredCv: "[redacted]",
       cv_status: "ready",

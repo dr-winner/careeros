@@ -484,6 +484,7 @@ export default function JobDetailPage() {
       {userId && (
         <ApplicationPackPanel
           key={job.id}
+          jobId={job.id}
           jobTitle={job.title}
           companyName={job.companyName || ""}
           jobDescription={stripHtml(job.description)}
