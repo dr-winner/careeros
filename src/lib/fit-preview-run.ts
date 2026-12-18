@@ -30,5 +30,5 @@ export async function assessFitPreview(
   });
   const parsed = extractJsonObject(text);
   if (!parsed) throw new Error("Unparseable preview response");
-  return deriveFitReport(parsed, cvText);
+  return deriveFitReport(parsed, cvText, jobText);
 }
