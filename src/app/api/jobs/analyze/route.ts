@@ -8,17 +8,10 @@ import { checkRateLimit, getRateLimitHeaders, RATE_LIMITS } from "@/lib/ratelimi
 import { ensureJobRecord } from "@/lib/jobs";
 import { checkQuota, claimQuota, releaseQuota } from "@/lib/quota";
 import { sendReferralConvertedEmail } from "@/lib/transactional-emails";
-import { SOFT_SKILLS, extractSkills, sanitizeSkillList } from "@/lib/skills";
+import { collectFitSkills, MIN_KEYWORD_FIT_CHARS, scoreKeywordFit, verdictForKeywordScore } from "@/lib/keyword-fit";
 
 // Below this the "description" is a category label or a stub, not an advert.
-const MIN_DESCRIPTION_CHARS = 80;
-
-const getVerdict = (s: number) => {
-  if (s >= 80) return "Strong Match";
-  if (s >= 60) return "Good Fit";
-  if (s >= 40) return "Partial Match";
-  return "Reach Position";
-};
+const MIN_DESCRIPTION_CHARS = MIN_KEYWORD_FIT_CHARS;
 
 // A stored analysis is served for free while it's this fresh. Re-opening
 // the same job must never cost a credit — only an explicit re-analyze does.
@@ -106,34 +99,21 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    const profileSkills = extractSkills(
-      [user?.headline || "", user?.experience || "", user?.desiredRole || ""].join(" "),
-    );
-    const rawResumeSkills =
-      user?.resumes[0]?.skills?.map((s: { skillName: string }) => s.skillName) || [];
-    // CV skills arrive as raw parser output ("React and Next.js", "and Python",
-    // "richard · github.com"). Map them onto the dictionary so they compare
-    // like-for-like with the advert, and drop fragments that aren't skills.
-    const resumeSkills = sanitizeSkillList(rawResumeSkills);
     const experiences = user?.resumes[0]?.experiences || [];
     const education = user?.resumes[0]?.education || [];
-    const allUserSkills = [...new Set([...profileSkills, ...resumeSkills])];
-    const allJobSkills = extractSkills(jobDescription || "");
-    // Score on hard requirements; soft skills only count if that's all there is.
-    const hardJobSkills = allJobSkills.filter((s) => !SOFT_SKILLS.has(s));
-    const jobSkills = hardJobSkills.length > 0 ? hardJobSkills : allJobSkills;
-
-    // Exact canonical overlap only. The old "either contains the other" rule
-    // let a React CV claim React Native and a Java CV claim JavaScript.
-    const userSkillSet = new Set(allUserSkills.map((s) => s.toLowerCase()));
-    const matched = jobSkills.filter((j) => userSkillSet.has(j.toLowerCase()));
-    const missing = jobSkills.filter((j) => !userSkillSet.has(j.toLowerCase()));
-
-    let score =
-      jobSkills.length > 0
-        ? Math.min(100, Math.round((matched.length / jobSkills.length) * 100))
-        : 50;
-    let verdict = getVerdict(score);
+    const allUserSkills = collectFitSkills({
+      headline: user?.headline,
+      experience: user?.experience,
+      desiredRole: user?.desiredRole,
+      resumeSkills: user?.resumes[0]?.skills?.map((s: { skillName: string }) => s.skillName) ?? [],
+    });
+    // Same keyword overlap the job page shows before a model write-up, and
+    // the number it keeps when no model is available.
+    const fit = scoreKeywordFit(allUserSkills, jobDescription || "");
+    const matched = fit.matched;
+    const missing = fit.missing;
+    let score = fit.score;
+    let verdict = fit.verdict;
 
     const hasAI = hasAiProviderConfigured();
 
@@ -154,7 +134,7 @@ export async function POST(request: NextRequest) {
     // requirements (score defaults to 50 with no real basis). The UI must
     // caveat these scores; AI scoring below replaces them when available.
     const lowConfidence =
-      (allUserSkills.length < 3 && !profileIncomplete) || jobSkills.length === 0;
+      (allUserSkills.length < 3 && !profileIncomplete) || fit.unscored;
 
     const quotaSnapshot = isPremium ? null : await checkQuota(userId, false);
     const quotaPayload = quotaSnapshot
@@ -299,7 +279,7 @@ Return ONLY this JSON (no markdown). Use "you"/"your" throughout, never "the can
             const aiScore = Math.min(100, Math.max(0, Math.round(Number(parsed.fitScore))));
             if (!isNaN(aiScore)) {
               score = aiScore;
-              verdict = getVerdict(score);
+              verdict = verdictForKeywordScore(score);
             }
           }
           aiNarrative = {

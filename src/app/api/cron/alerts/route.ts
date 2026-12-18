@@ -5,6 +5,14 @@ import { readEnv, getEmailFrom } from "@/lib/env";
 import { sendSms, isMoolreSmsConfigured } from "@/lib/moolre";
 import { detectSeniority, getCountry, jobApplicationHref, jobMatchesAlertScope } from "@/lib/jobs-utils";
 import { asGhanaEmployerAlertJob, shouldLoadGhanaEmployerJobs } from "@/lib/employer-alert-jobs";
+import {
+  ALERT_LIST_CAP,
+  alertNote,
+  buildAlertSms,
+  plainJobText,
+  prepareAlertJobs,
+  skillsForSavedCv,
+} from "@/lib/alert-fit";
 
 const resendApiKey = readEnv("RESEND_API_KEY");
 const resend = resendApiKey ? new Resend(resendApiKey) : null;
@@ -28,6 +36,12 @@ type SavedSearchWithUser = SavedSearchRecord & {
     fullName: string | null;
     phone: string | null;
     smsAlerts: boolean;
+    headline: string | null;
+    experience: string | null;
+    desiredRole: string | null;
+    resumes: {
+      skills: { skillName: string }[];
+    }[];
   };
 };
 
@@ -41,6 +55,10 @@ interface JobAlert {
   postedAt: Date;
   source: string;
   seniorityLevel?: string;
+  description?: string;
+  fitScore?: number | null;
+  fitVerdict?: string | null;
+  missingSkill?: string | null;
 }
 
 interface AdzunaJob {
@@ -50,6 +68,7 @@ interface AdzunaJob {
   location: { display_name: string };
   redirect_url: string;
   created: string;
+  description?: string;
 }
 
 interface RemotiveJob {
@@ -59,6 +78,7 @@ interface RemotiveJob {
   candidate_required_location: string;
   url: string;
   publication_date: string;
+  description?: string;
 }
 
 function getBaseUrl(): string {
@@ -126,6 +146,7 @@ async function fetchFromAdzuna(query: string, country: string): Promise<JobAlert
       applicationUrl: job.redirect_url || "#",
       postedAt: normalizeDate(job.created || ""),
       source: "Adzuna",
+      description: plainJobText(job.description) || undefined,
     }));
   } catch (error) {
     console.error("Adzuna error:", error);
@@ -150,6 +171,7 @@ async function fetchFromRemotive(query: string): Promise<JobAlert[]> {
       applicationUrl: job.url || "#",
       postedAt: normalizeDate(job.publication_date || ""),
       source: "Remotive",
+      description: plainJobText(job.description) || undefined,
     }));
   } catch (error) {
     console.error("Remotive error:", error);
@@ -221,13 +243,20 @@ function getJobsWithinPeriod(jobs: JobAlert[], hoursBack: number): JobAlert[] {
   return jobs.filter((job) => job.postedAt.getTime() >= cutoff && job.postedAt.getTime() <= now);
 }
 
+function fitColor(score: number): string {
+  if (score >= 80) return "#a78bfa";
+  if (score >= 60) return "#22d3ee";
+  return "#fbbf24";
+}
+
 function renderEmailHtml(
   search: SavedSearchWithUser,
   jobs: JobAlert[],
   baseUrl: string,
+  options: { total: number; note: string | null },
 ): string {
   const jobList = jobs
-    .slice(0, 5)
+    .slice(0, ALERT_LIST_CAP)
     .map((job) => {
       const title = escapeHtml(job.title);
       const company = escapeHtml(job.companyName);
@@ -235,11 +264,19 @@ function renderEmailHtml(
       const workMode = escapeHtml(job.workMode);
       const href = escapeHtml(job.applicationUrl);
       const daysAgo = Math.floor((Date.now() - job.postedAt.getTime()) / (1000 * 60 * 60 * 24));
+      const fitLine = job.fitScore == null
+        ? ""
+        : `<span style="color: ${fitColor(job.fitScore)}; font-size: 13px; font-weight: 600;">${job.fitScore}% fit · ${escapeHtml(job.fitVerdict || "")}</span>${
+            job.missingSkill
+              ? `<span style="color: #9ca3af; font-size: 13px;"> · Missing: ${escapeHtml(job.missingSkill)}</span>`
+              : ""
+          }<br>`;
 
       return `
         <li style="margin-bottom: 12px; padding: 16px; background: #1a1a2e; border-radius: 8px; border: 1px solid rgba(139, 92, 246, 0.2);">
           <strong style="color: #a78bfa; font-size: 16px;">${title}</strong>
           <span style="color: #6b7280; font-size: 14px;"> at ${company}</span><br>
+          ${fitLine}
           <span style="color: #9ca3af; font-size: 13px;">${location} • ${workMode} • ${daysAgo === 0 ? "Today" : `${daysAgo}d ago`}</span><br>
           <a href="${href}" target="_blank" style="color: #22d3ee; font-size: 14px; text-decoration: none; display: inline-block; margin-top: 8px;">View Job →</a>
         </li>
@@ -252,6 +289,13 @@ function renderEmailHtml(
   const locationText = search.location ? ` in ${escapeHtml(search.location)}` : "";
   const manageAlertsUrl = `${baseUrl}/alerts`;
   const greetingName = escapeHtml(search.user.fullName?.trim() || "there");
+  const best = jobs.find((job) => job.fitScore != null);
+  const heading = best
+    ? `${options.total} new job${options.total !== 1 ? "s" : ""} · best fit ${best.fitScore}%`
+    : `${options.total} new job${options.total !== 1 ? "s" : ""} found`;
+  const note = options.note
+    ? `<p style="color: #9ca3af; margin: 12px 0 0; font-size: 13px;">${escapeHtml(options.note)}</p>`
+    : "";
 
   return `
     <!DOCTYPE html>
@@ -273,9 +317,10 @@ function renderEmailHtml(
             <strong>Alert:</strong> ${alertName}<br>
             <span style="color: #9ca3af;">${searchQuery}${locationText}</span>
           </p>
+          ${note}
         </div>
 
-        <h2 style="color: #fafafa; margin-bottom: 16px; font-size: 18px;">${jobs.length} new job${jobs.length !== 1 ? "s" : ""} found</h2>
+        <h2 style="color: #fafafa; margin-bottom: 16px; font-size: 18px;">${heading}</h2>
 
         <ul style="list-style: none; padding: 0; margin: 0 0 24px 0;">
           ${jobList}
@@ -322,7 +367,24 @@ export async function GET(request: NextRequest) {
     const searches = await prisma.savedSearch.findMany({
       where: { alertEnabled: true },
       include: {
-        user: { select: { id: true, email: true, fullName: true, phone: true, smsAlerts: true } },
+        user: {
+          select: {
+            id: true,
+            email: true,
+            fullName: true,
+            phone: true,
+            smsAlerts: true,
+            headline: true,
+            experience: true,
+            desiredRole: true,
+            resumes: {
+              where: { isPrimary: true },
+              take: 1,
+              orderBy: { createdAt: "desc" },
+              select: { skills: { select: { skillName: true } } },
+            },
+          },
+        },
       },
       orderBy: [{ createdAt: "asc" }],
     });
@@ -349,8 +411,13 @@ export async function GET(request: NextRequest) {
         seniorityLevel: true,
         postedAt: true,
         applicationUrl: true,
+        description: true,
       },
-    }).then((rows) => rows.map(asGhanaEmployerAlertJob).filter((row): row is NonNullable<typeof row> => row !== null))
+    }).then((rows) => rows.map((row) => {
+      const job = asGhanaEmployerAlertJob(row);
+      if (!job) return null;
+      return { ...job, description: plainJobText(row.description) || undefined };
+    }).filter((row): row is NonNullable<typeof row> => row !== null))
       .catch((error) => {
         console.error("Alerts cron failed to read local employer postings:", error);
         return [];
@@ -403,6 +470,17 @@ export async function GET(request: NextRequest) {
 
         searchesMatched++;
 
+        // Dictionary overlap only. No model call, and no CV text is loaded.
+        const cv = skillsForSavedCv(search.user);
+        const prepared = prepareAlertJobs(matchedJobs, cv.skills);
+        const note = alertNote({ hasCv: cv.hasCv, skills: cv.skills, ranked: prepared.ranked });
+        const bestFit = prepared.jobs.find((job) => job.fitScore != null);
+        const subject = bestFit
+          ? `New jobs matching "${search.searchQuery}" (${prepared.total}) · best fit ${bestFit.fitScore}%`
+          : `New jobs matching "${search.searchQuery}" (${prepared.total})`;
+        const topJob = prepared.jobs[0];
+        if (!topJob) continue;
+
         const wantsSms = search.user.smsAlerts && !!search.user.phone && smsConfigured;
         let delivered = false;
 
@@ -411,8 +489,8 @@ export async function GET(request: NextRequest) {
             const email = await resend.emails.send({
               from: getEmailFrom(),
               to: search.user.email,
-              subject: `New jobs matching "${search.searchQuery}" (${matchedJobs.length})`,
-              html: renderEmailHtml(search, matchedJobs, baseUrl),
+              subject,
+              html: renderEmailHtml(search, prepared.jobs, baseUrl, { total: prepared.total, note }),
             });
             if (email.error) throw new Error(`Alert delivery rejected: ${email.error.name}`);
             emailsSent++;
@@ -423,16 +501,18 @@ export async function GET(request: NextRequest) {
           }
         }
 
-        // SMS channel via Moolre — reaches users who don't check email.
-        // Opt-in (smsAlerts) and requires a phone number on the profile.
+        // SMS stays short. A fit line is added only when it still fits in
+        // one segment; otherwise the previous wording is sent.
         if (wantsSms) {
-          const topJob = matchedJobs[0];
-          const others = matchedJobs.length - 1;
-          const smsBody =
-            `CareerOS: ${matchedJobs.length} new job${matchedJobs.length !== 1 ? "s" : ""} for "${search.searchQuery}". ` +
-            `Top match: ${topJob.title} at ${topJob.companyName}` +
-            (others > 0 ? ` +${others} more` : "") +
-            `. ${baseUrl}/alerts`;
+          const smsBody = buildAlertSms({
+            count: prepared.total,
+            query: search.searchQuery,
+            title: topJob.title,
+            company: topJob.companyName,
+            fitScore: topJob.fitScore ?? null,
+            missingSkill: topJob.missingSkill ?? null,
+            alertsUrl: `${baseUrl}/alerts`,
+          });
 
           try {
             const sms = await sendSms([

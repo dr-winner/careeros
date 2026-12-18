@@ -18,6 +18,7 @@ export function asGhanaEmployerAlertJob(row: {
   seniorityLevel: string | null;
   postedAt: Date | null;
   applicationUrl: string | null;
+  description?: string | null;
 }) {
   const location = row.location?.trim();
   if (!location || getCountry("", location) !== "GH" || !row.postedAt) return null;
@@ -35,5 +36,6 @@ export function asGhanaEmployerAlertJob(row: {
     applicationUrl,
     postedAt: row.postedAt,
     source: "Employer",
+    description: row.description?.trim() || undefined,
   };
 }
