@@ -4,6 +4,8 @@ import { useState, useEffect, useMemo } from "react";
 import { useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { advancedRatePercent } from "@/lib/application-stats";
+import FollowUpReminders from "@/app/components/follow-up-reminders";
+import { isFollowUpDue } from "@/lib/application-follow-up";
 
 interface Application {
   id: string;
@@ -14,6 +16,10 @@ interface Application {
   workMode: string | null;
   status: string;
   appliedAt: string | null;
+  followedUpAt: string | null;
+  followUpDueAt: string | null;
+  followUpSnoozedUntil: string | null;
+  followUpReminderSentAt: string | null;
   notes: string | null;
 }
 
@@ -253,6 +259,8 @@ export default function ApplicationsPage() {
         </p>
       </div>
 
+      <FollowUpReminders applications={applications} onChanged={fetchApplications} />
+
       {/* Filter tabs — pill style */}
       <div className="animate-fade-up delay-200">
         <div className="tab-pill-container flex-wrap">
@@ -338,6 +346,11 @@ export default function ApplicationsPage() {
                         <span className={`mono text-[10px] px-2 py-0.5 rounded border flex-shrink-0 ${config.bg} ${config.border} ${config.color}`}>
                           {application.status}
                         </span>
+                        {isFollowUpDue(application) && (
+                          <span className="mono text-[10px] px-2 py-0.5 rounded border flex-shrink-0 border-amber-500/30 bg-amber-500/10 text-amber-300">
+                            Follow up
+                          </span>
+                        )}
                       </div>
                       {application.companyName && (
                         <p className="mono text-xs text-cyan-400 mt-1 ml-6">{application.companyName}</p>

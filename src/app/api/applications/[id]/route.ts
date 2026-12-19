@@ -7,6 +7,7 @@ import {
   updateApplicationSchema,
 } from "@/lib/validation";
 import { sendInterviewEmail, sendOfferEmail, sendRejectionEmail } from "@/lib/transactional-emails";
+import { applyFollowUpAction } from "@/lib/application-follow-up";
 import { ZodError } from "zod";
 
 export async function GET(
@@ -54,7 +55,7 @@ export async function PATCH(
     const { id } = await params;
 
     const body = await request.json();
-    const { status, notes } = updateApplicationSchema.parse(body);
+    const { status, notes, followUpAction, followUpDueAt } = updateApplicationSchema.parse(body);
 
     const application = await prisma.application.findUnique({
       where: { id },
@@ -72,6 +73,22 @@ export async function PATCH(
     }
 
     const statusChanged = status !== undefined && application.status !== status;
+    const nextStatus = status ?? application.status;
+
+    let followUpPatch: ReturnType<typeof applyFollowUpAction> | undefined;
+    if (followUpAction) {
+      try {
+        followUpPatch = applyFollowUpAction(
+          { ...application, status: nextStatus },
+          followUpAction,
+        );
+      } catch (error) {
+        return NextResponse.json(
+          { error: error instanceof Error ? error.message : "Follow-up is not available" },
+          { status: 400 },
+        );
+      }
+    }
 
     await prisma.$transaction([
       prisma.application.update({
@@ -79,6 +96,8 @@ export async function PATCH(
         data: {
           ...(status !== undefined ? { status } : {}),
           ...(notes !== undefined ? { notes } : {}),
+          ...(followUpDueAt !== undefined ? { followUpDueAt } : {}),
+          ...(followUpPatch ?? {}),
         },
       }),
       ...(statusChanged

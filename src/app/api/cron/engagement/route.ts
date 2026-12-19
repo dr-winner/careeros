@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isValidCronSecret } from "@/lib/validation";
 import { sendReEngagementEmail, sendWeeklyDigestEmail } from "@/lib/transactional-emails";
+import { sendDueFollowUpReminders } from "@/lib/follow-up-reminders";
 import { prisma } from "@/lib/db";
 
 const RE_ENGAGEMENT_DAYS = 7;
@@ -21,7 +22,11 @@ export async function GET(request: NextRequest) {
     const now = new Date();
     const dayOfWeek = getDayOfWeek();
     const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    const emailsSent: { reEngagement: number; digest: number } = { reEngagement: 0, digest: 0 };
+    const emailsSent: { reEngagement: number; digest: number; followUp: number } = {
+      reEngagement: 0,
+      digest: 0,
+      followUp: 0,
+    };
 
     let cursor: string | undefined;
 
@@ -86,6 +91,8 @@ export async function GET(request: NextRequest) {
 
       if (users.length < BATCH_SIZE) break;
     }
+
+    emailsSent.followUp = await sendDueFollowUpReminders(now);
 
     return NextResponse.json({ success: true, timestamp: now.toISOString(), emailsSent });
   } catch (error) {

@@ -63,13 +63,38 @@ export const createApplicationSchema = z.object({
   notes: nullableTrimmedString,
 });
 
+const followUpDueAtSchema = z
+  .union([
+    z.string().trim().min(1),
+    z.null(),
+  ])
+  .optional()
+  .transform((value, ctx) => {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) {
+      ctx.addIssue({ code: "custom", message: "Enter a valid follow-up date" });
+      return z.NEVER;
+    }
+    return parsed;
+  });
+
+export const followUpActions = ["mark_followed_up", "snooze"] as const;
+
 export const updateApplicationSchema = z
   .object({
     status: z.enum(applicationStatuses).optional(),
     notes: nullableTrimmedString,
+    followUpAction: z.enum(followUpActions).optional(),
+    followUpDueAt: followUpDueAtSchema,
   })
   .refine(
-    (data) => data.status !== undefined || data.notes !== undefined,
+    (data) =>
+      data.status !== undefined ||
+      data.notes !== undefined ||
+      data.followUpAction !== undefined ||
+      data.followUpDueAt !== undefined,
     { message: "At least one field must be provided" }
   );
 
