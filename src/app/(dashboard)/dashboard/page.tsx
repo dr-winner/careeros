@@ -13,6 +13,7 @@ import CVUpload from "@/app/components/cv-upload";
 import CVAnalysisScreen from "@/components/cv-analysis-screen";
 import { hasCompletedOnboardingLocally } from "@/lib/onboarding-client";
 import { ADVANCED_RATE_HELPER, advancedRatePercent, isInterviewPipelineStatus } from "@/lib/application-stats";
+import FollowUpReminders, { type FollowUpReminderApplication } from "@/app/components/follow-up-reminders";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -74,6 +75,7 @@ export default function DashboardPage() {
   const [previewCarry, setPreviewCarry] = useState<FitPreviewSummary | null>(null);
   const [handoff, setHandoff] = useState<FitHandoff | null>(null);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const [followUpApplications, setFollowUpApplications] = useState<FollowUpReminderApplication[]>([]);
   const handoffLoadedFor = useRef<string | null>(null);
   const heldForHandoff = useRef(false);
 
@@ -168,7 +170,8 @@ export default function DashboardPage() {
       fetch("/api/user/profile").then((res) => res.ok ? res.json() : null),
     ])
       .then(([appsData, savedData, resumesData, alertsData, profileData]) => {
-        const applications: { status?: string; jobTitle?: string | null; companyName?: string | null; id: string; appliedAt?: string | null }[] = appsData.applications || [];
+        const applications: FollowUpReminderApplication[] = appsData.applications || [];
+        setFollowUpApplications(applications);
         const interviews = applications.filter((application) =>
           isInterviewPipelineStatus(application.status || ""),
         ).length;
@@ -195,7 +198,7 @@ export default function DashboardPage() {
             jobTitle: a.jobTitle ?? null,
             companyName: a.companyName ?? null,
             status: a.status || "Applied",
-            appliedAt: a.appliedAt ?? null,
+            appliedAt: typeof a.appliedAt === "string" ? a.appliedAt : a.appliedAt?.toISOString() ?? null,
           })),
         });
 
@@ -316,6 +319,15 @@ export default function DashboardPage() {
             }}
           />
         )}
+
+        <FollowUpReminders
+          applications={followUpApplications}
+          onChanged={async () => {
+            const response = await fetch("/api/applications");
+            const data = response.ok ? await response.json() : { applications: [] };
+            setFollowUpApplications(data.applications || []);
+          }}
+        />
 
         {/* AI Next Best Action */}
         <div className="animate-fade-up delay-100 agent-card border-l-4 border-l-purple-500/60 bg-purple-500/5 p-5">

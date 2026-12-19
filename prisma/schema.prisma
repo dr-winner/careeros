@@ -185,6 +185,10 @@ model Application {
   workMode     String?
   status       String
   appliedAt    DateTime?
+  followedUpAt DateTime?
+  followUpDueAt DateTime?
+  followUpSnoozedUntil DateTime?
+  followUpReminderSentAt DateTime?
   updatedAt    DateTime            @default(now()) @updatedAt
   notes        String?
   user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -194,6 +198,7 @@ model Application {
   @@index([userId])
   @@index([userId, status])
   @@index([userId, appliedAt(sort: Desc)])
+  @@index([userId, followedUpAt])
 }
 
 model ApplicationHistory {

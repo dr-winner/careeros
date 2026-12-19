@@ -345,6 +345,95 @@ export async function sendOfferEmail(
   }
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+export async function sendFollowUpReminderEmail(
+  to: string,
+  firstName: string | null,
+  applications: { jobTitle: string | null; companyName: string | null }[],
+): Promise<{ success: boolean; error?: Error }> {
+  if (!isConfigured()) {
+    return { success: false, error: new Error("Email not configured") };
+  }
+
+  if (applications.length === 0) {
+    return { success: false, error: new Error("No due follow-ups") };
+  }
+
+  const name = firstName?.trim();
+  const greeting = name ? "Hey " + escapeHtml(name) : "Hey there";
+  const count = applications.length;
+  const intro = count === 1
+    ? "One application is ready for a short follow-up."
+    : count + " applications are ready for a short follow-up.";
+
+  const roleItems = applications
+    .map((application) => {
+      const role = escapeHtml(application.jobTitle?.trim() || "Untitled role");
+      const company = application.companyName?.trim()
+        ? " at " + escapeHtml(application.companyName.trim())
+        : "";
+      return '<li class="body-text" style="margin: 0 0 8px;">' + role + company + "</li>";
+    })
+    .join("\n");
+
+  const content = [
+    '<div class="container">',
+    '<div class="header">',
+    '<span class="logo">CareerOS</span>',
+    '</div>',
+    '<div class="card">',
+    '<p class="greeting">' + greeting + '</p>',
+    '<p class="body-text">' + intro + "</p>",
+    '<p class="body-text">',
+    "A polite note a week after applying often puts you back on the recruiter's screen. CareerOS never contacts employers for you — open your applications, copy the draft, and send it yourself if you want to.",
+    '</p>',
+    '<ul style="padding-left: 18px; margin: 0 0 16px;">',
+    roleItems,
+    '</ul>',
+    '</div>',
+    '<div style="text-align: center;">',
+    '<a href="' + APP_URL + '/applications" class="cta-button">Review follow-ups</a>',
+    '<a href="' + APP_URL + '/dashboard" class="cta-secondary">Back to Dashboard</a>',
+    '</div>',
+    '<div class="footer">',
+    '<p class="footer-text">',
+    "You're getting this because you track applications on CareerOS.",
+    '</p>',
+    '<p class="footer-text">',
+    '<a href="' + APP_URL + '/applications" class="footer-link">View applications</a> · ',
+    '<a href="' + APP_URL + '/unsubscribe" class="footer-link">Unsubscribe</a>',
+    '</p>',
+    '</div>',
+    '</div>',
+  ].join("\n");
+
+  const subject = count === 1
+    ? "Follow up on " + (applications[0]?.jobTitle?.trim() || "your application") +
+      (applications[0]?.companyName?.trim() ? " at " + applications[0].companyName.trim() : "")
+    : "Follow up on " + count + " applications";
+
+  try {
+    await resend!.emails.send({
+      from: FROM,
+      to,
+      subject,
+      html: wrapHtml(content),
+    });
+    return { success: true };
+  } catch (error) {
+    console.error("Failed to send follow-up reminder email:", error);
+    return { success: false, error: error as Error };
+  }
+}
+
 export async function sendReEngagementEmail(
   to: string,
   firstName: string | null,
