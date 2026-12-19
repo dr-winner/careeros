@@ -106,7 +106,10 @@ describe("scoreRequirements", () => {
     }, cv);
     expect(strong.fitScore).toBe(80);
     expect(strong.missingCount).toBe(1);
-    expect(strong.teaser.startsWith("Your biggest gap is Nice.")).toBe(true);
+    expect(strong.teaser).toBe("The advert lists Nice as nice to have, not as a must-have. The CV does not mention it.");
+    expect(strong.teaser).not.toMatch(/biggest gap/i);
+    expect(strong.suggestion).toContain("If you have not, do not add it just to improve a score.");
+    expect(reportFieldsAgree(strong)).toBe(true);
 
     const good = scoreRequirements({
       requirements: [
@@ -329,6 +332,8 @@ describe("buildFitPreviewPrompt", () => {
     expect(prompt).not.toContain("y".repeat(8001));
     expect(prompt).toContain("Do not change a number into a word");
     expect(prompt).toContain("set edit to null");
+    expect(prompt).toContain('leading "a" or "an"');
+    expect(prompt).toContain("Nice to have");
   });
 });
 
@@ -438,5 +443,137 @@ describe("mocked sample pairs", () => {
       edit: null,
       suggestion: "If you have used Power BI, add a bullet naming the dashboard and who used it.",
     });
+  });
+});
+
+const supportAdvert = `Customer Support Officer, Accra
+We need someone who can answer customer questions by email and phone, keep accurate records in a spreadsheet, and explain mobile money issues clearly. Must have: written English, Microsoft Excel, and experience handling customer complaints. Nice to have: a customer ticket tool.`;
+
+const supportCv = `Ama Mensah
+Customer service assistant, Accra, 2023 to 2025
+Answered customer calls and emails at a retail shop. Kept a daily Excel sheet of complaints and followed up until they were closed. Explained payment delays to customers, including mobile money transfers that had not arrived.
+Skills: written English, Excel, customer complaints.`;
+
+const supportMobileMoney = "Explained payment delays to customers, including mobile money transfers that had not arrived.";
+
+function supportModel(edit: FitModelOutput["edit"], requirementName = "customer ticket tool"): FitModelOutput {
+  return {
+    requirements: [
+      requirement("written English", "met", "required", "Skills include written English."),
+      requirement("Microsoft Excel", "met", "required", "Kept a daily Excel sheet."),
+      requirement("handling customer complaints", "met", "required", "Followed up complaints until they were closed."),
+      requirement("answering customer questions by email and phone", "met", "required", "Answered customer calls and emails."),
+      requirement("keep accurate records in a spreadsheet", "met", "required", "Kept a daily Excel sheet of complaints."),
+      requirement(requirementName, "missing", "preferred", "No ticket tool mentioned"),
+    ],
+    edit,
+  };
+}
+
+describe("customer support nice-to-have", () => {
+  it("keeps the 91% score and replaces the ungrammatical biggest-gap wording", () => {
+    const logs: string[] = [];
+    const spies = (["error", "warn", "log", "info"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        logs.push(args.map(String).join(" "));
+      }),
+    );
+    const report = scoreRequirements(supportModel(null), supportCv, supportAdvert);
+    spies.forEach((spy) => spy.mockRestore());
+
+    expect(report.fitScore).toBe(91);
+    expect(report.verdict).toBe("Strong Match");
+    expect(report.missingCount).toBe(1);
+    expect(report.matchedSkills).toEqual([
+      "written English",
+      "Microsoft Excel",
+      "handling customer complaints",
+      "answering customer questions by email and phone",
+    ]);
+    expect(report.teaser).toBe("The advert lists a customer ticket tool as nice to have, not as a must-have. The CV does not mention it.");
+    expect(report.teaser).not.toMatch(/biggest gap/i);
+    expect(report.teaser).not.toContain("No ticket tool mentioned");
+    expect(report.edit).toBeNull();
+    expect(report.suggestion).toBe(`Your CV already shows: "${supportMobileMoney}" If you have used a customer ticket tool, name the tool you used, what you tracked, and who it was for. If you have not, do not add it just to improve a score.`);
+    const quoted = report.suggestion?.match(/Your CV already shows: "([^"]+)"/)?.[1] ?? "";
+    expect(supportCv.replace(/\s+/g, " ")).toContain(quoted.replace(/[.!?]+$/, ""));
+    expect(report.suggestion).not.toContain("Ama Mensah");
+    expect(report.suggestion).not.toMatch(/add a customer ticket tool/i);
+    expect(reportFieldsAgree(report)).toBe(true);
+    expect(logs.join("\n")).not.toContain("Ama Mensah");
+    expect(logs.join("\n")).not.toContain("mobile money");
+  });
+
+  it("still names the advert phrase when the model keeps the nice-to-have label", () => {
+    const report = scoreRequirements(supportModel(null, "Nice to have: a customer ticket tool"), supportCv, supportAdvert);
+    expect(report.fitScore).toBe(91);
+    expect(report.teaser).toBe("The advert lists a customer ticket tool as nice to have, not as a must-have. The CV does not mention it.");
+    expect(report.suggestion).toContain("If you have used a customer ticket tool");
+    expect(report.suggestion).not.toContain("Nice to have: a customer");
+  });
+
+  it("does not quote unrelated CV lines when the advert is not available", () => {
+    const report = scoreRequirements(supportModel(null), supportCv);
+    expect(report.fitScore).toBe(91);
+    expect(report.teaser).toContain("a customer ticket tool");
+    expect(report.teaser).not.toMatch(/biggest gap/i);
+    expect(report.suggestion).not.toContain("mobile money");
+    expect(report.suggestion).toContain("If you have not, do not add it just to improve a score.");
+  });
+
+  it("drops a rewrite that claims the missing tool and keeps one that only uses the CV", () => {
+    const invented = scoreRequirements(supportModel({
+      target: "Answered customer calls and emails at a retail shop.",
+      rewrite: "Answered customer calls in a customer ticket tool and explained mobile money transfers.",
+    }), supportCv, supportAdvert);
+    expect(invented.edit).toBeNull();
+    expect(invented.suggestion).toContain(supportMobileMoney);
+    expect(invented.suggestion).toContain("If you have not, do not add it just to improve a score.");
+
+    const grounded = scoreRequirements(supportModel({
+      target: "Answered customer calls and emails at a retail shop.",
+      rewrite: "Answered customer calls and emails at a retail shop and explained mobile money transfers that had not arrived.",
+    }), supportCv, supportAdvert);
+    expect(grounded.fitScore).toBe(91);
+    expect(grounded.edit?.rewrite).toContain("mobile money transfers");
+    expect(grounded.edit?.rewrite).not.toMatch(/ticket/i);
+    expect(grounded.suggestion).toBeNull();
+    expect(grounded.teaser).not.toMatch(/biggest gap/i);
+    expect(`${grounded.teaser} ${grounded.edit?.rewrite}`).toContain("mobile money");
+  });
+
+  it("mentions mobile money in the gap text when the kept edit does not", () => {
+    const report = scoreRequirements(supportModel({
+      target: "Answered customer calls and emails at a retail shop.",
+      rewrite: "Answered customer calls and emails at a retail shop and kept a daily Excel sheet of complaints until they were closed.",
+    }), supportCv, supportAdvert);
+    expect(report.edit?.rewrite).not.toContain("mobile money");
+    expect(report.suggestion).toBeNull();
+    expect(report.teaser).toContain(supportMobileMoney);
+    expect(report.teaser).toContain("nice to have");
+    expect(report.teaser).not.toMatch(/biggest gap/i);
+    expect(supportCv.replace(/\s+/g, " ")).toContain(supportMobileMoney);
+  });
+
+  it("derives the same wording from a mocked provider response without logging the paste", async () => {
+    const logs: string[] = [];
+    const spies = (["error", "warn", "log", "info"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        logs.push(args.map(String).join(" "));
+      }),
+    );
+    const report = await assessFitPreview(supportAdvert, supportCv, async () => ({
+      text: JSON.stringify(supportModel(null)),
+      model: "mock",
+    }));
+    spies.forEach((spy) => spy.mockRestore());
+
+    expect(report.fitScore).toBe(91);
+    expect(report.verdict).toBe("Strong Match");
+    expect(report.teaser).toBe("The advert lists a customer ticket tool as nice to have, not as a must-have. The CV does not mention it.");
+    expect(report.suggestion).toContain(supportMobileMoney);
+    expect(report.suggestion).toContain("do not add it just to improve a score");
+    expect(logs.join("\n")).not.toContain(supportMobileMoney);
+    expect(logs.join("\n")).not.toContain("customer ticket tool");
   });
 });
