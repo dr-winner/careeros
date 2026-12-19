@@ -577,3 +577,124 @@ describe("customer support nice-to-have", () => {
     expect(logs.join("\n")).not.toContain("customer ticket tool");
   });
 });
+
+const retailQuote = "Answered customer calls and emails at a retail shop";
+
+const analystAdvert = `Junior Data Analyst, Accra
+Must have: SQL, advanced Excel, and Power BI for dashboards. Build weekly sales reports for the regional team and explain the numbers in review meetings.
+Nice to have: Python. A related statistics degree is welcome.`;
+
+const skillsLine = "Skills: Microsoft Excel, SQL, data cleaning, report writing.";
+
+const knustCv = `KNUST BSc Statistics, Accra
+${skillsLine}
+Wrote SQL queries for course projects and cleaned weekly tables in Excel. Prepared short summaries for a student data club.`;
+
+function supportWithoutTicket(): FitModelOutput {
+  return {
+    requirements: supportModel(null).requirements.filter((item) => item.requirement !== "customer ticket tool"),
+    edit: null,
+  };
+}
+
+describe("gap evidence stays plain English", () => {
+  it("does not paste a quoted CV line into a missing nice-to-have", () => {
+    const model = supportModel(null);
+    model.requirements = model.requirements.map((item) =>
+      item.requirement === "customer ticket tool" ? { ...item, evidence: retailQuote } : item,
+    );
+    const report = scoreRequirements(model, supportCv, supportAdvert);
+
+    expect(report.fitScore).toBe(91);
+    expect(report.missingCount).toBe(1);
+    expect(report.teaser).toBe("The advert lists a customer ticket tool as nice to have, not as a must-have. The CV does not mention it.");
+    expect(report.teaser.endsWith(".")).toBe(true);
+    expect(report.teaser).not.toContain(retailQuote);
+    expect(report.teaser).not.toContain("Answered customer");
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("does not paste a skills list into a missing must-have, which still outranks a nice-to-have", () => {
+    const report = scoreRequirements({
+      requirements: [
+        requirement("SQL", "met", "required", "Wrote SQL queries."),
+        requirement("advanced Excel", "met", "required", "cleaned weekly tables in Excel."),
+        requirement("Power BI for dashboards", "missing", "required", skillsLine),
+      ],
+      edit: null,
+    }, knustCv, analystAdvert);
+
+    expect(report.fitScore).toBe(57);
+    expect(report.verdict).toBe("Partial Match");
+    expect(report.missingCount).toBe(2);
+    expect(report.teaser).toBe("Your biggest gap is Power BI for dashboards. The CV does not mention it.");
+    expect(report.teaser).not.toContain("Skills:");
+    expect(report.teaser).not.toContain("data cleaning");
+    expect(report.teaser).not.toContain("report writing");
+    expect(report.teaser).not.toMatch(/Python/);
+    expect(report.teaser.startsWith("Your biggest gap is ")).toBe(true);
+    expect(report.suggestion).toBe("If you have used Power BI, add a bullet naming the dashboard and who used it.");
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("does not paste a quoted CV sentence into a missing must-have", () => {
+    const quoted = "Wrote SQL queries for course projects and cleaned weekly tables in Excel.";
+    const report = scoreRequirements({
+      requirements: [
+        requirement("SQL", "met", "required", "Wrote SQL queries."),
+        requirement("Power BI for dashboards", "missing", "required", quoted),
+      ],
+      edit: null,
+    }, knustCv, "Junior Data Analyst, Accra. Must have: SQL and Power BI for dashboards. You will build weekly sales reports for the regional team and explain the numbers in review meetings.");
+
+    expect(report.teaser).toBe("Your biggest gap is Power BI for dashboards. The CV does not mention it.");
+    expect(report.teaser).not.toContain("Wrote SQL queries");
+    expect(report.missingCount).toBe(1);
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+});
+
+describe("explicit nice-to-have the model omitted", () => {
+  const absence = "The advert lists a customer ticket tool as nice to have, not as a must-have. The CV does not mention it.";
+  const adverts = [
+    supportAdvert,
+    supportAdvert.replace("Nice to have: a customer ticket tool.", "Preferred: a customer ticket tool."),
+    supportAdvert.replace("Nice to have: a customer ticket tool.", "Experience with a customer ticket tool is a nice to have."),
+  ];
+
+  it("surfaces the gap when the CV does not mention it", async () => {
+    for (const advert of adverts) {
+      const report = scoreRequirements(supportWithoutTicket(), supportCv, advert);
+      expect(report.fitScore).toBe(91);
+      expect(report.verdict).toBe("Strong Match");
+      expect(report.missingCount).toBe(1);
+      expect(report.teaser).toBe(absence);
+      expect(report.suggestion).toContain("If you have used a customer ticket tool");
+      expect(report.suggestion).toContain("If you have not, do not add it just to improve a score.");
+      expect(reportFieldsAgree(report)).toBe(true);
+    }
+
+    const fromProvider = await assessFitPreview(adverts[2], supportCv, async () => ({
+      text: JSON.stringify(supportWithoutTicket()),
+      model: "mock",
+    }));
+    expect(fromProvider.fitScore).toBe(91);
+    expect(fromProvider.missingCount).toBe(1);
+    expect(fromProvider.teaser).toBe(absence);
+    expect(fromProvider.suggestion).not.toMatch(/zendesk|freshdesk/i);
+    expect(reportFieldsAgree(fromProvider)).toBe(true);
+  });
+
+  it("does not flag the gap when the CV already shows it", () => {
+    const coveredCv = `${supportCv}\nUsed a customer ticket tool to log each complaint until it was closed.`;
+    for (const advert of adverts) {
+      const report = scoreRequirements(supportWithoutTicket(), coveredCv, advert);
+      expect(report.fitScore).toBe(100);
+      expect(report.missingCount).toBe(0);
+      expect(report.teaser).toBe("");
+      expect(report.suggestion).toBeNull();
+      expect(report.edit).toBeNull();
+      expect(reportFieldsAgree(report)).toBe(true);
+    }
+  });
+});

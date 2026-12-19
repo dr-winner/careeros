@@ -19,7 +19,7 @@ export const FIT_PREVIEW_JSON_SCHEMA: Record<string, unknown> = {
         properties: {
           requirement: { type: "string", description: "Short phrase copied from the advert. Keep a leading a or an when the advert uses one." },
           status: { type: "string", enum: ["met", "missing"] },
-          evidence: { type: "string", description: "A few words from the CV, or what the CV shows instead." },
+          evidence: { type: "string", description: "Met: a short phrase copied from the CV. Missing: one short sentence that the CV does not mention it. Not a pasted CV line or skills list." },
           importance: { type: "string", enum: ["required", "preferred"] },
         },
         required: ["requirement", "status", "evidence", "importance"],
@@ -288,6 +288,56 @@ function evidenceCitesCv(evidence: string, cvText: string): boolean {
   return relevanceTokens(evidence).filter((token) => cv.has(token)).length >= 2;
 }
 
+function explainsGap(evidence: string): boolean {
+  return /\b(not|no|without|instead|rather|missing|absent|lacks?|doesn't|does not|isn't|is not|aren't|never|none|didn't|did not)\b/i.test(evidence);
+}
+
+function evidenceSnippet(evidence: string): string {
+  return evidence
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^["'“”]+|["'“”]+$/g, "")
+    .replace(/^skills?\s*:\s*/i, "")
+    .replace(/[.!?,;:]+$/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Model evidence that is a CV quotation or a skills list, not an explanation
+ * of the gap. Overlap with the CV is not enough on its own.
+ */
+function isRawCvEvidence(evidence: string, cvText: string): boolean {
+  const trimmed = evidence.replace(/\s+/g, " ").trim();
+  if (!trimmed) return false;
+  if (/^skills?\s*:/i.test(trimmed)) return true;
+  const cv = cvText.replace(/\s+/g, " ").toLowerCase();
+  const snippet = evidenceSnippet(trimmed);
+  if (snippet.length >= 12 && cv.includes(snippet)) return true;
+  if (explainsGap(trimmed)) return false;
+  const parts = snippet.split(",").map((part) => part.trim()).filter((part) => part.length >= 2);
+  if (parts.length >= 3 && parts.filter((part) => cv.includes(part)).length / parts.length >= 0.75) return true;
+  const words = snippet.split(/[^a-z0-9+#.]+/).filter((word) => word.length >= 3);
+  if (words.length < 4 || !cv) return false;
+  const hits = words.filter((word) => cv.includes(word)).length;
+  return hits / words.length >= 0.75;
+}
+
+function ensureSentence(text: string): string {
+  const trimmed = text.replace(/\s+/g, " ").trim();
+  if (!trimmed || /[.!?]$/.test(trimmed)) return trimmed;
+  return `${trimmed}.`;
+}
+
+function gapDetail(evidence: string, cvText: string, preferred: boolean): string {
+  const cleaned = evidence.replace(/\s+/g, " ").trim();
+  if (!cleaned) return preferred ? "The CV does not mention it." : "";
+  if (isRawCvEvidence(cleaned, cvText) || (preferred && !evidenceCitesCv(cleaned, cvText))) {
+    return "The CV does not mention it.";
+  }
+  return ensureSentence(cleaned);
+}
+
 function groundedSuggestion(phrase: string, cvSentence: string | null): string {
   const ask = /\btool\b/i.test(phrase)
     ? "name the tool you used, what you tracked, and who it was for"
@@ -298,21 +348,165 @@ function groundedSuggestion(phrase: string, cvSentence: string | null): string {
   return `Your CV already shows: "${quoted}." ${advice}`;
 }
 
-function requiredTeaser(phrase: string, evidence: string): string {
+function requiredTeaser(phrase: string, evidence: string, cvText: string): string {
   const lead = `Your biggest gap is ${phrase}.`;
-  if (!evidence.trim()) return clip(lead, 200);
-  return clip(`${lead} ${evidence.trim()}`, 200);
+  const detail = gapDetail(evidence, cvText, false);
+  return clip(detail ? `${lead} ${detail}` : lead, 200);
 }
 
 function preferredTeaser(phrase: string, evidence: string, cvText: string, sentence: string | null): string {
   const lead = `The advert lists ${phrase} as nice to have, not as a must-have.`;
-  const detail = evidenceCitesCv(evidence, cvText) ? evidence.trim() : "The CV does not mention it.";
+  const detail = gapDetail(evidence, cvText, true);
   const base = `${lead} ${detail}`;
   if (!sentence) return clip(base, 200);
   const quoted = `The CV does show: "${sentence}"`;
   if (`${base} ${quoted}`.length <= 200) return `${base} ${quoted}`;
   if (`${lead} ${quoted}`.length <= 200) return `${lead} ${quoted}`;
   return clip(base, 200);
+}
+
+const PREFERRED_LABEL = /\b(?:nice[\s-]*to[\s-]*have|preferred)(?:\s+(?:skills?|experience|qualifications?|requirements?))?\s*[:\-–—]\s*([^\n]+)/gi;
+const REQUIRED_LABEL = /\b(?:must[\s-]*have|required|essential)(?:\s+(?:skills?|experience|qualifications?|requirements?))?\s*[:\-–—]\s*([^\n]+)/gi;
+const NICE_TO_HAVE_CLAUSE = /\bis(?:\s+a)?\s+nice[\s-]*to[\s-]*have\b/gi;
+
+function firstClause(value: string): string {
+  return (value.split(/[.!?\n]/)[0] ?? "").trim();
+}
+
+function cleanPreferredItem(raw: string): string | null {
+  let text = firstClause(raw).replace(/^[-*•]\s*/, "").replace(/^(?:and|or)\s+/i, "");
+  text = text.replace(/^(?:experience(?:\s+with|\s+in|\s+using)?|knowledge of|familiarity with|proficiency (?:in|with)|ability to(?: use)?)\s+/i, "");
+  text = text.replace(/[.!?,;:]+$/g, "").replace(/\s+/g, " ").trim();
+  if (text.length < 2 || text.length > 80 || !/[a-z0-9]/i.test(text)) return null;
+  return text;
+}
+
+function splitPreferredItems(value: string): string[] {
+  return firstClause(value).split(/\s*[,;]\s*/).flatMap((part) => {
+    const pieces = part.split(/\s+\band\b\s+/i).map((piece) => piece.trim()).filter(Boolean);
+    const short = pieces.length > 1 && pieces.every((piece) => piece.split(/\s+/).length <= 4);
+    return (short ? pieces : [part]).map((piece) => cleanPreferredItem(piece)).filter((piece): piece is string => piece !== null);
+  });
+}
+
+function labeledPhrases(jobText: string, pattern: RegExp): string[] {
+  const phrases: string[] = [];
+  const re = new RegExp(pattern.source, pattern.flags);
+  for (const match of jobText.matchAll(re)) {
+    phrases.push(...splitPreferredItems(match[1] ?? ""));
+  }
+  return phrases;
+}
+
+function clauseBefore(text: string, index: number): string {
+  const sentence = (text.slice(0, index).split(/[\n.!?]/).pop() ?? "").trim();
+  if (sentence.length <= 80) return sentence;
+  const tail = sentence.split(/[,;]/).pop()?.trim() ?? "";
+  return tail.length <= 80 ? tail : "";
+}
+
+function clausePhrases(jobText: string): string[] {
+  const phrases: string[] = [];
+  const re = new RegExp(NICE_TO_HAVE_CLAUSE.source, NICE_TO_HAVE_CLAUSE.flags);
+  for (const match of jobText.matchAll(re)) {
+    const item = cleanPreferredItem(clauseBefore(jobText, match.index ?? 0));
+    if (item) phrases.push(item);
+  }
+  return phrases;
+}
+
+function requirementKey(name: string): string {
+  return (cleanPreferredItem(cleanRequirement(name)) ?? cleanRequirement(name))
+    .toLowerCase()
+    .replace(/^(?:a|an|the)\s+/i, "")
+    .replace(/[^a-z0-9+#.\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function keysMatch(left: string, right: string): boolean {
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const contains = (needle: string, haystack: string) => new RegExp(`(?:^|\\s)${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s|$)`).test(haystack);
+  if (contains(left, right) || contains(right, left)) return true;
+  const tokens = (value: string) => new Set(value.split(/\s+/).filter((token) => token.length >= 4));
+  const a = tokens(left);
+  const b = tokens(right);
+  if (a.size < 2 || b.size < 2) return false;
+  let shared = 0;
+  for (const token of a) if (b.has(token)) shared += 1;
+  return shared === Math.min(a.size, b.size);
+}
+
+function hasConcreteToken(phrase: string): boolean {
+  return requirementKey(phrase).split(/\s+/).some((token) => token.length >= 3 && !STOP_WORDS.has(token) && !RELEVANCE_STOP.has(token));
+}
+
+function alreadyListed(requirements: FitRequirement[], phrase: string): boolean {
+  const key = requirementKey(phrase);
+  return requirements.some((requirement) => keysMatch(key, requirementKey(requirement.requirement)));
+}
+
+function tokenInCv(cvText: string, token: string): boolean {
+  if (findPhrase(cvText, token) >= 0) return true;
+  if (token.length > 3 && token.endsWith("s")) return findPhrase(cvText, token.slice(0, -1)) >= 0;
+  if (token.length > 3) return findPhrase(cvText, `${token}s`) >= 0;
+  return false;
+}
+
+function cvShowsPhrase(cvText: string, phrase: string): boolean {
+  const key = requirementKey(phrase);
+  if (!key) return false;
+  if (findPhrase(cvText, key) >= 0) return true;
+  const tokens = key.split(/\s+/).filter((token) => token.length >= 3 && !STOP_WORDS.has(token) && !RELEVANCE_STOP.has(token));
+  return tokens.length > 0 && tokens.every((token) => tokenInCv(cvText, token));
+}
+
+function uniquePhrases(phrases: string[]): string[] {
+  const kept: string[] = [];
+  for (const phrase of phrases) {
+    const key = requirementKey(phrase);
+    if (!key) continue;
+    if (kept.some((item) => keysMatch(key, requirementKey(item)))) continue;
+    kept.push(phrase);
+  }
+  return kept;
+}
+
+/**
+ * The model often leaves an explicit nice-to-have off its list, which made a
+ * real gap score 100. Add it only when the CV does not already show it.
+ */
+function omittedPreferred(requirements: FitRequirement[], cvText: string, jobText: string): FitRequirement[] {
+  if (!jobText.trim()) return [];
+  const requiredKeys = labeledPhrases(jobText, REQUIRED_LABEL).map(requirementKey);
+  const phrases = uniquePhrases([...labeledPhrases(jobText, PREFERRED_LABEL), ...clausePhrases(jobText)]);
+  const extras: FitRequirement[] = [];
+  for (const phrase of phrases) {
+    const key = requirementKey(phrase);
+    if (!key || !hasConcreteToken(phrase) || requiredKeys.some((required) => keysMatch(key, required))) continue;
+    if (alreadyListed(requirements, phrase) || cvShowsPhrase(cvText, phrase)) continue;
+    extras.push({ requirement: phrase, status: "missing", importance: "preferred", evidence: "" });
+    if (extras.length >= 3) break;
+  }
+  return extras;
+}
+
+function mergeRequirements(requirements: FitRequirement[], extras: FitRequirement[]): FitRequirement[] {
+  if (extras.length === 0) return requirements.slice(0, 8);
+  const kept = [...requirements];
+  while (kept.length + extras.length > 8) {
+    let metIndex = -1;
+    for (let index = kept.length - 1; index >= 0; index -= 1) {
+      if (kept[index]?.status === "met") {
+        metIndex = index;
+        break;
+      }
+    }
+    if (metIndex < 0) break;
+    kept.splice(metIndex, 1);
+  }
+  return [...kept, ...extras].slice(0, 8);
 }
 
 function editInventsMissing(rewrite: string, missing: FitRequirement[], cvText: string): boolean {
@@ -348,7 +542,7 @@ export function reportFieldsAgree(report: FitPreviewReport): boolean {
  * fitScore is the percent of that weight the CV clearly shows.
  */
 export function scoreRequirements(model: FitModelOutput, cvText: string, jobText = ""): FitPreviewReport {
-  const requirements = model.requirements.slice(0, 8);
+  const requirements = mergeRequirements(model.requirements, omittedPreferred(model.requirements, cvText, jobText));
   let earned = 0;
   let possible = 0;
   const met: FitRequirement[] = [];
@@ -404,7 +598,7 @@ export function scoreRequirements(model: FitModelOutput, cvText: string, jobText
       ? ""
       : onlyPreferred
         ? preferredTeaser(phrase, highlighted.evidence, cvText, teaserSentence)
-        : requiredTeaser(phrase, highlighted.evidence),
+        : requiredTeaser(phrase, highlighted.evidence, cvText),
     edit,
     suggestion,
   };
@@ -427,7 +621,7 @@ ${jobText.slice(0, 5000)}
 CANDIDATE CV:
 ${cvText.slice(0, 8000)}
 
-List 4 to 6 concrete requirements from the advert (tools, skills, seniority, domain). Copy each requirement as a short phrase from the advert, and keep a leading "a" or "an" when the advert has one. Do not turn that phrase into a bare skill label. importance is "required" only when the advert marks it must-have, required, or essential. "Nice to have" and "preferred" are "preferred". status is "met" only if the CV clearly shows it, and evidence is a short phrase copied from the CV. status is "missing" when it is not clearly shown, and evidence quotes what the CV shows instead. Do not write only that the requirement is absent.
+List 4 to 6 concrete requirements from the advert (tools, skills, seniority, domain). Copy each requirement as a short phrase from the advert, and keep a leading "a" or "an" when the advert has one. Do not turn that phrase into a bare skill label. importance is "required" only when the advert marks it must-have, required, or essential. "Nice to have" and "preferred" are "preferred". Always include a requirement the advert explicitly calls nice to have or preferred, even when the CV does not show it. status is "met" only if the CV clearly shows it, and evidence is a short phrase copied from the CV. status is "missing" when it is not clearly shown, and evidence is one short sentence saying the CV does not mention it. Do not paste a raw CV line or a skills list.
 
 edit is one useful change, or null. target is an existing sentence copied from the CV. rewrite must do one of these, using only facts already in the CV: (a) speak to the top missing requirement by adding adjacent evidence the CV already states, without claiming that missing skill, tool, or number; or (b) strengthen a requirement the CV already meets by adding scope, a tool, or a result written somewhere else in the CV. Do not change a number into a word, swap synonyms, or tidy grammar. If the CV has no extra fact you can add, set edit to null.`;
 }
