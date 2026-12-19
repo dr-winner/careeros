@@ -53,6 +53,7 @@ test("the paste flow preserves both fields after a retryable error and presents 
   await expect(page.getByRole("heading", { name: "Good fit" })).toBeFocused();
   await expect(page.getByRole("img", { name: "78% estimated fit" })).toBeVisible();
   await expect(page.getByText("Created weekly reports in Excel and wrote SQL queries against sales data.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy rewrite" })).toBeVisible();
   await expect(page.getByText("If you have relevant experience, add a bullet")).toHaveCount(0);
   const share = await page.getByRole("link", { name: "Share the free tool on WhatsApp" }).getAttribute("href");
   expect(decodeURIComponent(share ?? "")).toContain("https://careeros.live/cv-fit-check?");
@@ -91,6 +92,7 @@ test("continuing to an account keeps the paste in this tab and out of the addres
   expect(await page.evaluate(() => sessionStorage.getItem("careeros_fit_handoff_v1"))).toBeNull();
   await expect(page.getByText("If you do not continue, they are not kept.")).toBeVisible();
 
+  await expect(page.getByRole("button", { name: "Copy next step" })).toBeVisible();
   await page.getByRole("link", { name: "Continue with a free account" }).click();
   await expect(page).toHaveURL(/\/sign-up/);
   const address = decodeURIComponent(page.url());
@@ -101,6 +103,9 @@ test("continuing to an account keeps the paste in this tab and out of the addres
   expect(stored.jobText).toBe(jobText);
   expect(stored.expiresAt).toBeGreaterThan(Date.now());
   expect(Object.keys(stored).sort()).toEqual(["cvText", "expiresAt", "jobText"]);
+  await expect(page.getByText("Your CV and the Data Analyst advert from this fit check are ready in this tab.")).toBeVisible();
+  await expect(page.getByText("This stays in this browser tab only. It is not saved unless you finish and save it.")).toBeVisible();
+  await expect(page.getByText(cvText)).toHaveCount(0);
 
   await page.goBack();
   const another = page.getByRole("button", { name: "Check another role" });
@@ -154,6 +159,7 @@ test("a complete match does not invent a gap or a next step", async ({ page }) =
   await expect(page.getByText("not clearly evidenced")).toHaveCount(0);
   await expect(page.getByText("Next step")).toHaveCount(0);
   await expect(page.getByText("biggest gap")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copy summary" })).toBeVisible();
 });
 
 test("an honest suggestion is shown when there is no usable rewrite", async ({ page }) => {
@@ -175,7 +181,14 @@ test("an honest suggestion is shown when there is no usable rewrite", async ({ p
   await page.getByRole("button", { name: /score my fit/i }).click();
   await expect(page.getByText("If you have used Power BI, add a bullet naming the dashboard and who used it.")).toBeVisible();
   await expect(page.getByText("Next step:")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy next step" })).toBeVisible();
   await expect(page.getByText(/Change the /)).toHaveCount(0);
+});
+
+test("sign-up without a fit handoff does not show the carried-check banner", async ({ page }) => {
+  await page.goto("/sign-up");
+  await expect(page.getByText("Your fit check is still here")).toHaveCount(0);
+  await expect(page.getByText("ready in this tab")).toHaveCount(0);
 });
 
 test("the homepage fits a narrow phone and keeps the checker reachable", async ({ page }) => {

@@ -4,6 +4,8 @@ import {
   FIT_HANDOFF_KEY,
   clearFitHandoff,
   dropFitHandoffText,
+  fitAuthBannerCopy,
+  fitAuthBannerState,
   hasFitHandoff,
   readFitHandoff,
   saveFitHandoff,
@@ -80,6 +82,53 @@ describe("fit text handoff", () => {
     expect(signInRedirect(true)).toBe("/dashboard");
     expect(signInRedirect(false)).toBeUndefined();
     expect(JSON.stringify([signUpRedirect(true), signInRedirect(true)])).not.toContain(cv.slice(0, 24));
+  });
+});
+
+describe("fit auth banner state", () => {
+  it("returns no banner when the handoff is missing, expired, or malformed", () => {
+    const storage = testStorage();
+    expect(fitAuthBannerState(storage, 1000)).toBeNull();
+    saveFitHandoff(storage, cv, job, 1000);
+    expect(fitAuthBannerState(storage, 1000 + FIT_PREVIEW_TTL_MS)).toBeNull();
+    storage.setItem(FIT_HANDOFF_KEY, "{");
+    expect(fitAuthBannerState(storage, 10)).toBeNull();
+  });
+
+  it("shows a calm banner for a valid handoff and never includes the CV text", () => {
+    const storage = testStorage();
+    saveFitHandoff(storage, cv, job, 1000);
+    const state = fitAuthBannerState(storage, 1001);
+    expect(state).toEqual({ hasCv: true, hasJob: true, roleTitle: "Junior Data Analyst" });
+    expect(JSON.stringify(state)).not.toContain(cv.slice(0, 24));
+    const copy = fitAuthBannerCopy(state!);
+    expect(copy.body).toContain("Junior Data Analyst");
+    expect(copy.body).toContain("ready in this tab");
+    expect(copy.body).toContain("save them right after you finish");
+    expect(copy.privacy).toContain("this browser tab only");
+    expect(copy.privacy).toContain("not saved unless you finish and save it");
+    expect(JSON.stringify(copy)).not.toContain(cv.slice(0, 24));
+    expect(JSON.stringify(copy)).not.toContain("Clean weekly sales data");
+  });
+
+  it("still shows a banner when the advert has no short role title", () => {
+    const storage = testStorage();
+    const untitled = "A vacancy is now open. Please send a fictional application to the office team this week, with a short note about your recent work.";
+    saveFitHandoff(storage, cv, untitled, 2000);
+    expect(fitAuthBannerState(storage, 2001)).toEqual({ hasCv: true, hasJob: true, roleTitle: null });
+    expect(fitAuthBannerCopy({ hasCv: true, hasJob: true, roleTitle: null }).body).toContain("Your CV and job advert");
+  });
+
+  it("describes a leftover CV or advert after one part has already been used", () => {
+    const storage = testStorage();
+    saveFitHandoff(storage, cv, job, 3000);
+    dropFitHandoffText(storage, "job", 3001);
+    expect(fitAuthBannerState(storage, 3002)).toEqual({ hasCv: true, hasJob: false, roleTitle: null });
+    expect(fitAuthBannerCopy({ hasCv: true, hasJob: false, roleTitle: null }).body).toContain("Your CV from this fit check");
+    saveFitHandoff(storage, cv, job, 4000);
+    dropFitHandoffText(storage, "cv", 4001);
+    expect(fitAuthBannerState(storage, 4002)).toEqual({ hasCv: false, hasJob: true, roleTitle: "Junior Data Analyst" });
+    expect(fitAuthBannerCopy({ hasCv: false, hasJob: true, roleTitle: "Junior Data Analyst" }).body).toContain("Junior Data Analyst advert");
   });
 });
 

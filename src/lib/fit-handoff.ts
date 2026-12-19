@@ -1,3 +1,4 @@
+import { suggestAlertFromAdvert } from "./fit-alert-suggestion";
 import { FIT_PREVIEW_TTL_MS } from "./fit-journey";
 
 // The score summary stays in careeros_fit_summary_v1 and never holds the
@@ -102,4 +103,48 @@ export function signUpRedirect(hasHandoff: boolean): "/dashboard" | "/guided-onb
 
 export function signInRedirect(hasHandoff: boolean): "/dashboard" | undefined {
   return hasHandoff ? "/dashboard" : undefined;
+}
+
+export type FitAuthBannerState = {
+  hasCv: boolean;
+  hasJob: boolean;
+  roleTitle: string | null;
+};
+
+export type FitAuthBannerCopy = {
+  heading: string;
+  body: string;
+  privacy: string;
+};
+
+/** Banner state for the auth pages. Uses readFitHandoff so expiry stays in one place. Never returns CV text. */
+export function fitAuthBannerState(storage: HandoffStorage, now = Date.now()): FitAuthBannerState | null {
+  const handoff = readFitHandoff(storage, now);
+  if (!handoff) return null;
+  const hasCv = handoff.cvText.trim().length > 0;
+  const hasJob = handoff.jobText.trim().length > 0;
+  if (!hasCv && !hasJob) return null;
+  const roleTitle = hasJob ? (suggestAlertFromAdvert(handoff.jobText)?.searchQuery ?? null) : null;
+  return { hasCv, hasJob, roleTitle };
+}
+
+export function fitAuthBannerCopy(state: FitAuthBannerState): FitAuthBannerCopy {
+  const role = state.roleTitle?.trim() || "";
+  let body: string;
+  if (state.hasCv && state.hasJob) {
+    body = role
+      ? `Your CV and the ${role} advert from this fit check are ready in this tab. You can save them right after you finish.`
+      : "Your CV and job advert from this fit check are ready in this tab. You can save them right after you finish.";
+  } else if (state.hasCv) {
+    body = "Your CV from this fit check is ready in this tab. You can save it right after you finish.";
+  } else {
+    body = role
+      ? `The ${role} advert from this fit check is ready in this tab. You can save it right after you finish.`
+      : "The job advert from this fit check is ready in this tab. You can save it right after you finish.";
+  }
+  return {
+    heading: "Your fit check is still here",
+    body,
+    privacy: "This stays in this browser tab only. It is not saved unless you finish and save it.",
+  };
 }

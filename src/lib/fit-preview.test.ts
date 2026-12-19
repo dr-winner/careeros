@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildFitPreviewPrompt, deriveFitReport, honestEditSuggestion, isStyleOnlyRewrite, reportFieldsAgree, scoreRequirements, verdictForScore, type FitModelOutput } from "./fit-preview";
 import { assessFitPreview } from "./fit-preview-run";
 import { formatMockEval, legacyFieldsAgree, normalizeLegacyFitPreview, runMockEval } from "./fit-preview-eval";
-import { shouldShowFitGap } from "./fit-preview-view";
+import { fitReportCopyLabel, fitReportCopyText, shouldShowFitGap } from "./fit-preview-view";
 
 const cv = "Analyst with experience analysing sales data, writing SQL queries and creating weekly reports in Excel. I also helped an operations team use the numbers to identify stock gaps across retail sites.";
 
@@ -280,6 +280,53 @@ describe("shouldShowFitGap", () => {
       edit: null,
       suggestion: "If you have used Power BI, add a bullet naming the dashboard and who used it.",
     })).toBe(true);
+  });
+});
+
+describe("fitReportCopyText", () => {
+  it("copies the rewritten bullet when an edit is present", () => {
+    const result = {
+      fitScore: 75,
+      verdict: "Good Fit",
+      teaser: "Your biggest gap is Power BI.",
+      edit: { target: "the weekly reporting bullet", rewrite: "Created weekly reports in Excel and wrote SQL queries against sales data." },
+      suggestion: "If you have used Power BI, add a bullet naming the dashboard and who used it.",
+    };
+    expect(fitReportCopyText(result)).toBe("Created weekly reports in Excel and wrote SQL queries against sales data.");
+    expect(fitReportCopyLabel(result)).toBe("Copy rewrite");
+    expect(fitReportCopyText(result)).not.toContain(cv);
+  });
+
+  it("copies the next step when the edit is null, otherwise the report summary", () => {
+    const withSuggestion = {
+      fitScore: 75,
+      verdict: "Good Fit",
+      teaser: "Your biggest gap is Power BI.",
+      edit: null,
+      suggestion: "If you have used Power BI, add a bullet naming the dashboard and who used it.",
+    };
+    expect(fitReportCopyText(withSuggestion)).toBe("If you have used Power BI, add a bullet naming the dashboard and who used it.");
+    expect(fitReportCopyLabel(withSuggestion)).toBe("Copy next step");
+
+    const summaryOnly = {
+      fitScore: 100,
+      verdict: "Strong Match",
+      teaser: "",
+      edit: null,
+      suggestion: null,
+    };
+    expect(fitReportCopyText(summaryOnly)).toBe("100% estimated fit. Strong Match");
+    expect(fitReportCopyLabel(summaryOnly)).toBe("Copy summary");
+
+    const teaserOnly = {
+      fitScore: 62,
+      verdict: "Good Fit",
+      teaser: "Your biggest gap is Power BI.",
+      edit: { target: " ", rewrite: " " },
+      suggestion: "  ",
+    };
+    expect(fitReportCopyText(teaserOnly)).toBe("62% estimated fit. Good Fit. Your biggest gap is Power BI.");
+    expect(fitReportCopyLabel(teaserOnly)).toBe("Copy summary");
   });
 });
 
