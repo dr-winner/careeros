@@ -19,8 +19,9 @@ test("the sample is labeled, free, and never calls the scorer or carries a resul
   await page.goto("/cv-fit-check");
   await expect(page.getByRole("heading", { name: "Compare your CV with a job advert" })).toBeVisible();
   await page.getByRole("button", { name: /Try a sample result/i }).click();
-  await expect(page.getByRole("heading", { name: "Example: Data Analyst" })).toBeFocused();
-  await expect(page.getByText("Fictional advert and CV · illustrative score")).toBeVisible();
+  const checker = page.locator("#fit-check");
+  await expect(checker.getByRole("heading", { name: "Example: Data Analyst" })).toBeFocused();
+  await expect(checker.getByText("Fictional advert and CV · illustrative score")).toBeVisible();
   await expect(page.getByRole("link", { name: "Continue with a free account" })).toHaveCount(0);
   await expect.poll(() => calls).toBe(0);
   expect(await page.evaluate(() => sessionStorage.getItem("careeros_fit_summary_v1"))).toBeNull();
@@ -82,7 +83,7 @@ test("continuing to an account keeps the paste in this tab and out of the addres
   await page.getByRole("button", { name: /Next: Add your CV/ }).click();
   await page.getByLabel("CV text").fill(cvText);
   await page.getByRole("button", { name: /score my fit/i }).click();
-  await expect(page.getByRole("heading", { name: "Good fit" })).toBeVisible();
+  await expect(page.locator("#fit-check").getByRole("heading", { name: "Good fit" })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 800 });
   const width = await page.evaluate(() => ({
     viewport: window.innerWidth,
@@ -133,9 +134,10 @@ test("a gap still shows when the count is zero and the edit is specific", async 
   await page.getByRole("button", { name: /Next: Add your CV/ }).click();
   await page.getByLabel("CV text").fill(cvText);
   await page.getByRole("button", { name: /score my fit/i }).click();
-  await expect(page.getByText("Your biggest gap is Power BI.")).toBeVisible();
-  await expect(page.getByText("Created weekly reports in Excel from the sales extract.")).toBeVisible();
-  await expect(page.getByText("not clearly evidenced")).toHaveCount(0);
+  const checker = page.locator("#fit-check");
+  await expect(checker.getByText("Your biggest gap is Power BI.")).toBeVisible();
+  await expect(checker.getByText("Created weekly reports in Excel from the sales extract.")).toBeVisible();
+  await expect(checker.getByText("not clearly evidenced")).toHaveCount(0);
 });
 
 test("a complete match does not invent a gap or a next step", async ({ page }) => {
@@ -154,11 +156,12 @@ test("a complete match does not invent a gap or a next step", async ({ page }) =
   await page.getByRole("button", { name: /Next: Add your CV/ }).click();
   await page.getByLabel("CV text").fill(cvText);
   await page.getByRole("button", { name: /score my fit/i }).click();
-  await expect(page.getByRole("heading", { name: "Strong Match" })).toBeVisible();
-  await expect(page.locator("#fit-check").getByText("Excel")).toBeVisible();
-  await expect(page.getByText("not clearly evidenced")).toHaveCount(0);
-  await expect(page.getByText("Next step")).toHaveCount(0);
-  await expect(page.getByText("biggest gap")).toHaveCount(0);
+  const checker = page.locator("#fit-check");
+  await expect(checker.getByRole("heading", { name: "Strong Match" })).toBeVisible();
+  await expect(checker.getByText("Excel")).toBeVisible();
+  await expect(checker.getByText("not clearly evidenced")).toHaveCount(0);
+  await expect(checker.getByText("Next step")).toHaveCount(0);
+  await expect(checker.getByText("biggest gap")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Copy summary" })).toBeVisible();
 });
 
@@ -179,16 +182,62 @@ test("an honest suggestion is shown when there is no usable rewrite", async ({ p
   await page.getByRole("button", { name: /Next: Add your CV/ }).click();
   await page.getByLabel("CV text").fill(cvText);
   await page.getByRole("button", { name: /score my fit/i }).click();
-  await expect(page.getByText("If you have used Power BI, add a bullet naming the dashboard and who used it.")).toBeVisible();
-  await expect(page.getByText("Next step:")).toBeVisible();
+  const checker = page.locator("#fit-check");
+  await expect(checker.getByText("If you have used Power BI, add a bullet naming the dashboard and who used it.")).toBeVisible();
+  await expect(checker.getByText("Next step:")).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy next step" })).toBeVisible();
-  await expect(page.getByText(/Change the /)).toHaveCount(0);
+  await expect(checker.getByText(/Change the /)).toHaveCount(0);
 });
 
 test("sign-up without a fit handoff does not show the carried-check banner", async ({ page }) => {
   await page.goto("/sign-up");
   await expect(page.getByText("Your fit check is still here")).toHaveCount(0);
   await expect(page.getByText("ready in this tab")).toHaveCount(0);
+});
+
+test("the worked example uses the same report structure as a real fit result", async ({ page }) => {
+  await page.goto("/cv-fit-check#fit-example");
+  const example = page.locator("#fit-example");
+  await expect(example).toBeVisible();
+  await expect(page).toHaveURL(/#fit-example$/);
+  await expect(example.getByRole("heading", { name: "Data Analyst in Accra" })).toBeVisible();
+  await expect(example.getByText("Worked example / Fictional advert and CV")).toBeVisible();
+  await expect(example.getByRole("img", { name: "75% estimated fit" })).toBeVisible();
+  await expect(example.getByText("Fictional advert and CV · illustrative score")).toBeVisible();
+  await expect(example.getByRole("heading", { name: "Good Fit", exact: true })).toBeVisible();
+  await expect(example.getByText("Evidence of a match")).toBeVisible();
+  await expect(example.getByText("Excel", { exact: true })).toBeVisible();
+  await expect(example.getByText("SQL", { exact: true })).toBeVisible();
+  await expect(example.getByText("Weekly reporting", { exact: true })).toBeVisible();
+  await expect(example.getByText("1 requirement not clearly evidenced")).toBeVisible();
+  await expect(example.getByText("Your biggest gap is Power BI. The CV shows spreadsheet reports and SQL queries, but not a Power BI dashboard.")).toBeVisible();
+  await expect(example.getByText("Next step:")).toBeVisible();
+  await expect(example.getByText("Created weekly sales reports in Excel from SQL queries and helped the operations team identify stock gaps across retail sites.")).toBeVisible();
+  await expect(example.getByText("What the job asks for")).toHaveCount(0);
+  await expect(example.getByText("What the CV actually shows")).toHaveCount(0);
+  await expect(example.getByText(/I built a Power BI/i)).toHaveCount(0);
+  await expect(example.getByRole("link", { name: "Check my own fit" })).toHaveAttribute("href", "#fit-check");
+
+  await page.getByRole("button", { name: /Try a sample result/i }).click();
+  const sample = page.locator("#fit-check");
+  await expect(sample.getByRole("img", { name: "75% estimated fit" })).toBeVisible();
+  await expect(sample.getByText("Evidence of a match")).toBeVisible();
+  await expect(sample.getByText("1 requirement not clearly evidenced")).toBeVisible();
+  await expect(sample.getByText("Your biggest gap is Power BI. The CV shows spreadsheet reports and SQL queries, but not a Power BI dashboard.")).toBeVisible();
+  await expect(sample.getByText("Created weekly sales reports in Excel from SQL queries and helped the operations team identify stock gaps across retail sites.")).toBeVisible();
+});
+
+test("the worked example stays readable on a narrow phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto("/cv-fit-check#fit-example");
+  const example = page.locator("#fit-example");
+  await expect(example.getByRole("img", { name: "75% estimated fit" })).toBeVisible();
+  await expect(example.getByRole("heading", { name: "Good Fit", exact: true })).toBeVisible();
+  const width = await page.evaluate(() => ({
+    viewport: window.innerWidth,
+    site: document.documentElement.scrollWidth,
+  }));
+  expect(width.site).toBeLessThanOrEqual(width.viewport);
 });
 
 test("the homepage fits a narrow phone and keeps the checker reachable", async ({ page }) => {

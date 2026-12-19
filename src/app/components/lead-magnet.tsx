@@ -4,32 +4,17 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { clearLegacyFitPreview, FIT_PREVIEW_KEY, saveFitPreview } from "@/lib/fit-journey";
 import { clearFitHandoff, saveFitHandoff } from "@/lib/fit-handoff";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import { fitReportCopyLabel, fitReportCopyText, shouldShowFitGap } from "@/lib/fit-preview-view";
+import { fitReportCopyLabel, fitReportCopyText } from "@/lib/fit-preview-view";
+import { FIT_EXAMPLE_RESULT } from "@/lib/fit-example";
 import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
 import { usePostHog } from "posthog-js/react";
+import FitReport, { type FitReportResult } from "./fit-report";
 import styles from "./public-ui.module.css";
 
-interface PreviewResult {
-  fitScore: number;
-  verdict: string;
+type PreviewResult = FitReportResult & {
   matchedSkills: string[];
-  missingCount: number;
   teaser: string;
-  edit?: { target: string; rewrite: string } | null;
-  suggestion?: string | null;
-}
-
-const EXAMPLE_RESULT: PreviewResult = {
-  fitScore: 75,
-  verdict: "Good Fit",
-  matchedSkills: ["Excel", "SQL", "Weekly reporting"],
-  missingCount: 1,
-  teaser: "Your biggest gap is Power BI. The CV shows spreadsheet reports and SQL queries, but not a Power BI dashboard.",
-  edit: {
-    target: "the weekly sales reporting bullet",
-    rewrite: "Created weekly sales reports in Excel from SQL queries and helped the operations team identify stock gaps across retail sites.",
-  },
 };
 
 export default function LeadMagnet() {
@@ -193,7 +178,7 @@ export default function LeadMagnet() {
                   <button type="button" className={styles.secondary} onClick={() => {
                     setError("");
                     setIsExample(true);
-                    setResult(EXAMPLE_RESULT);
+                    setResult(FIT_EXAMPLE_RESULT);
                     setCopyState("idle");
                     setStep("result");
                     posthog?.capture("fit_example_opened");
@@ -224,29 +209,13 @@ export default function LeadMagnet() {
 
             {step === "result" && result && (
               <div className={styles.result}>
-                <div className={styles.resultHeader}>
-                  <span className={styles.resultScore} role="img" aria-label={`${result.fitScore}% estimated fit`}>{result.fitScore}%</span>
-                  <div>
-                    <p className={styles.eyebrow}>{isExample ? "Fictional advert and CV · illustrative score" : "Fit report · estimate, not a hiring prediction"}</p>
-                    <h3 tabIndex={-1} ref={(element) => { focusTarget.current = element; }} className={styles.resultTitle}>{isExample ? "Example: Data Analyst" : result.verdict}</h3>
-                  </div>
-                </div>
-                {result.matchedSkills.length > 0 && (
-                  <div><strong>Evidence of a match</strong><ul className={styles.chips}>{result.matchedSkills.map((skill, index) => <li key={`${index}-${skill}`}>{skill}</li>)}</ul></div>
-                )}
-                {shouldShowFitGap(result) && (
-                  <div className={styles.evidence}>
-                    {result.missingCount > 0 && (
-                      <strong>{result.missingCount} requirement{result.missingCount !== 1 ? "s" : ""} not clearly evidenced</strong>
-                    )}
-                    {(result.teaser ?? "").trim() && <p>{result.teaser}</p>}
-                    {result.edit?.target && result.edit.rewrite ? (
-                      <p><strong>Next step:</strong> Change {result.edit.target}. {result.edit.rewrite}</p>
-                    ) : result.suggestion?.trim() ? (
-                      <p><strong>Next step:</strong> {result.suggestion}</p>
-                    ) : null}
-                  </div>
-                )}
+                <FitReport
+                  result={result}
+                  eyebrow={isExample ? "Fictional advert and CV · illustrative score" : "Fit report · estimate, not a hiring prediction"}
+                  title={isExample ? "Example: Data Analyst" : result.verdict}
+                  titleTabIndex={-1}
+                  titleRef={(element) => { focusTarget.current = element; }}
+                />
                 <div className={styles.copyRow}>
                   <button
                     type="button"

@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Nav from "../components/nav";
 import LeadMagnet from "../components/lead-magnet";
+import FitReport from "../components/fit-report";
 import PublicFooter from "../components/public-footer";
+import { FIT_EXAMPLE_RESULT } from "@/lib/fit-example";
 import styles from "../components/public-ui.module.css";
 
 export const metadata: Metadata = {
@@ -28,21 +30,18 @@ export default function CVFitCheck() {
           </div>
         </header>
         <LeadMagnet />
-        <section id="fit-example" aria-labelledby="fit-example-heading" className={styles.section}>
+        <section id="fit-example" aria-labelledby="fit-example-heading" className={`${styles.section} ${styles.exampleSection}`}>
           <div className={styles.wrap}>
             <p className={styles.eyebrow}>Worked example / Fictional advert and CV</p>
             <h2 id="fit-example-heading" className={styles.title}>Data Analyst in Accra</h2>
-            <div className={styles.exampleRow}>
-              <article className={styles.exampleTile}>
-                <h3>What the job asks for</h3>
-                <p>Build weekly reporting dashboards. Use Excel and SQL to analyse sales data, then present results in Power BI to the operations team.</p>
-              </article>
-              <article className={styles.exampleTile}>
-                <h3>What the CV actually shows</h3>
-                <p>The candidate cleaned weekly sales data, pulled records with SQL, and built Excel reports. The CV doesn’t mention building a Power BI dashboard.</p>
-              </article>
+            <p className={styles.summary}>This is the same report a check returns: an estimated fit score, the verdict, what the CV already shows, what is still missing, and one honest next step.</p>
+            <div className={`${styles.exampleReport} ${styles.result}`}>
+              <FitReport
+                result={FIT_EXAMPLE_RESULT}
+                eyebrow="Fictional advert and CV · illustrative score"
+                title={FIT_EXAMPLE_RESULT.verdict}
+              />
             </div>
-            <p className={styles.summary}><strong>What to do:</strong> If you’ve used Power BI, name the dashboard you built, what it tracked, and who used it. If you haven’t, don’t add the skill just to improve a score.</p>
             <div className={styles.heroActions}><a href="#fit-check" className={styles.button}>Check my own fit</a></div>
           </div>
         </section>
