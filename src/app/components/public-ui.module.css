@@ -89,6 +89,8 @@
 .chips li { background: #202039; border: 1px solid #3d3658; color: #e4d8fc; border-radius: .35rem; font-size: .81rem; padding: .3rem .6rem; }
 .evidence { border: 1px solid #5c482e; background: #292215; border-radius: .48rem; padding: .9rem; line-height: 1.55; font-size: .91rem; color: #f6dcaa; }
 .evidence p { margin: .3rem 0 0; }
+.copyRow { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.copyStatus { margin: 0; color: var(--secondary-accent); font-size: .78rem; line-height: 1.4; min-height: 1.1rem; }
 .section { padding-block: clamp(2.8rem, 5.5vw, 5.5rem); }
 .pageIntro { padding-block: clamp(2.75rem, 5.5vw, 5rem); }
 .pageTitle { max-width: 19ch; font-size: clamp(3rem, 5.8vw, 5.45rem); line-height: .99; margin-block: .8rem 1.1rem; }

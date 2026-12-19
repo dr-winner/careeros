@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { clearLegacyFitPreview, FIT_PREVIEW_KEY, saveFitPreview } from "@/lib/fit-journey";
 import { clearFitHandoff, saveFitHandoff } from "@/lib/fit-handoff";
-import { shouldShowFitGap } from "@/lib/fit-preview-view";
+import { copyTextToClipboard } from "@/lib/clipboard";
+import { fitReportCopyLabel, fitReportCopyText, shouldShowFitGap } from "@/lib/fit-preview-view";
 import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
 import { usePostHog } from "posthog-js/react";
@@ -43,6 +44,7 @@ export default function LeadMagnet() {
   const [isExample, setIsExample] = useState(false);
   const [carryNote, setCarryNote] = useState("");
   const [carryHref, setCarryHref] = useState("");
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const focusTarget = useRef<HTMLElement | null>(null);
   const previousStep = useRef(step);
   const startedInput = useRef(false);
@@ -57,6 +59,12 @@ export default function LeadMagnet() {
   useEffect(() => {
     try { clearLegacyFitPreview(localStorage); } catch { /* storage may be disabled */ }
   }, []);
+
+  useEffect(() => {
+    if (copyState === "idle") return;
+    const timer = window.setTimeout(() => setCopyState("idle"), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copyState]);
 
   const runPreview = async () => {
     if (cvText.trim().length < 150) {
@@ -87,6 +95,7 @@ export default function LeadMagnet() {
       }
       setIsExample(false);
       setResult(data);
+      setCopyState("idle");
       setStep("result");
       posthog?.capture("fit_preview_completed");
       try {
@@ -105,6 +114,7 @@ export default function LeadMagnet() {
     setResult(null);
     setError("");
     setCarryNote("");
+    setCopyState("idle");
     try { clearFitHandoff(sessionStorage); } catch { /* storage can be disabled */ }
     if (isExample) {
       setIsExample(false);
@@ -184,6 +194,7 @@ export default function LeadMagnet() {
                     setError("");
                     setIsExample(true);
                     setResult(EXAMPLE_RESULT);
+                    setCopyState("idle");
                     setStep("result");
                     posthog?.capture("fit_example_opened");
                     abandonHandoff();
@@ -236,6 +247,26 @@ export default function LeadMagnet() {
                     ) : null}
                   </div>
                 )}
+                <div className={styles.copyRow}>
+                  <button
+                    type="button"
+                    className={styles.secondary}
+                    onClick={() => {
+                      void copyTextToClipboard(fitReportCopyText(result)).then((ok) => {
+                        setCopyState(ok ? "copied" : "failed");
+                      });
+                    }}
+                  >
+                    {copyState === "copied" ? "Copied" : fitReportCopyLabel(result)}
+                  </button>
+                  <p className={styles.copyStatus} role="status" aria-live="polite">
+                    {copyState === "copied"
+                      ? "Copied to the clipboard."
+                      : copyState === "failed"
+                        ? "Could not copy. Select the text and copy it yourself."
+                        : ""}
+                  </p>
+                </div>
                 <div className={styles.actions}>
                   <button type="button" onClick={startOver} className={isExample ? styles.button : styles.secondary}>{isExample ? "Check my own fit" : "Check another role"}</button>
                   {!isExample && (authLoaded && isSignedIn ? (
