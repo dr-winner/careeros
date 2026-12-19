@@ -473,6 +473,128 @@ function uniquePhrases(phrases: string[]): string[] {
   return kept;
 }
 
+// Generic advert words must never count as an explicit skill mention.
+const MENTION_STOP = new Set([
+  ...STOP_WORDS,
+  ...RELEVANCE_STOP,
+  "ability", "experience", "skill", "skills", "strong", "support", "team", "work",
+  "working", "including", "using", "knowledge", "excellent", "good", "clear",
+]);
+
+const VENDOR_PREFIX = /^(?:microsoft|google|amazon|adobe)\s+/i;
+const QUALITY_PREFIX = /^(?:(?:strong|excellent|good|solid|clear|effective|proven)\s+)+/i;
+const EXPERIENCE_PREFIX = /^(?:experience(?:\s+(?:with|in|using|handling))?|knowledge of|familiarity with|proficiency (?:in|with)|ability to(?: use)?)\s+/i;
+const DEPTH_OR_YEARS = /\b(?:\d+\+?\s*years?|advanced|expert|senior|deep|extensive)\b/i;
+
+function normalizeMentionText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/power[\s._-]*bi/g, "power bi")
+    .replace(/[^a-z0-9+#]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function mentionHaystack(cvText: string): string {
+  const normalized = normalizeMentionText(cvText);
+  return normalized ? ` ${normalized} ` : "";
+}
+
+function containsMention(haystack: string, phrase: string): boolean {
+  const needle = normalizeMentionText(phrase);
+  if (!haystack || needle.length < 2) return false;
+  return haystack.includes(` ${needle} `);
+}
+
+function distinctiveMentionTokens(phrase: string): string[] {
+  return normalizeMentionText(phrase)
+    .split(/\s+/)
+    .filter((token) => token.length >= 3 && !MENTION_STOP.has(token) && !/^\d+$/.test(token));
+}
+
+/**
+ * Core skill phrase from a requirement. Quality and experience wrappers are
+ * removed; generic leftovers such as "experience" or "support" are rejected.
+ */
+function coreSkillPhrase(requirement: string): string | null {
+  let text = cleanRequirement(requirement);
+  text = text.replace(QUALITY_PREFIX, "").replace(EXPERIENCE_PREFIX, "").trim();
+  text = text.replace(DEPTH_OR_YEARS, " ").replace(/^(?:of|in)\s+/i, "").replace(/\s+/g, " ").trim();
+  const key = requirementKey(text) || normalizeMentionText(text);
+  if (!key) return null;
+  const tokens = key.split(/\s+/).filter(Boolean);
+  if (tokens.length === 1 && (tokens[0]!.length < 3 || MENTION_STOP.has(tokens[0]!))) return null;
+  if (tokens.length > 1 && distinctiveMentionTokens(key).length === 0) return null;
+  return key;
+}
+
+function mentionCandidates(requirement: string): string[] {
+  const core = coreSkillPhrase(requirement);
+  if (!core) return [];
+  const candidates = [core];
+  const withoutVendor = core.replace(VENDOR_PREFIX, "").trim();
+  if (withoutVendor && withoutVendor !== core && distinctiveMentionTokens(withoutVendor).length > 0) {
+    candidates.push(withoutVendor);
+  }
+  // "Power BI for dashboards" still names Power BI; do not peel generic tails
+  // such as "tool" off "customer ticket tool".
+  const namedTool = core.match(/^(power bi|microsoft excel|google sheets)\b/);
+  if (namedTool?.[1] && namedTool[1] !== core) candidates.push(namedTool[1]);
+  return [...new Set(candidates)];
+}
+
+function cvExplicitlyNamesSkill(cvText: string, requirement: string): boolean {
+  const haystack = mentionHaystack(cvText);
+  return mentionCandidates(requirement).some((phrase) => containsMention(haystack, phrase));
+}
+
+function requirementAsksDepth(requirement: string, jobText: string): boolean {
+  if (DEPTH_OR_YEARS.test(requirement)) return true;
+  if (!jobText.trim()) return false;
+  const core = coreSkillPhrase(requirement);
+  if (!core) return false;
+  const advert = normalizeMentionText(jobText);
+  const index = advert.indexOf(core);
+  if (index < 0) return DEPTH_OR_YEARS.test(jobText) && containsMention(` ${advert} `, core);
+  const window = advert.slice(Math.max(0, index - 40), index + core.length + 40);
+  return DEPTH_OR_YEARS.test(window);
+}
+
+function cvShowsRequiredDepth(cvText: string, requirement: string): boolean {
+  const haystack = mentionHaystack(cvText);
+  if (!haystack) return false;
+  if (/\b\d+\s*years?\b/.test(haystack) && DEPTH_OR_YEARS.test(requirement)) {
+    return cvExplicitlyNamesSkill(cvText, requirement);
+  }
+  return /\b(?:advanced|expert|senior|deep|extensive)\b/.test(haystack) && cvExplicitlyNamesSkill(cvText, requirement);
+}
+
+function honestMentionEvidence(requirement: string): string {
+  const phrase = coreSkillPhrase(requirement) ?? cleanRequirement(requirement);
+  return clip(`The CV names ${phrase}.`, 240);
+}
+
+/**
+ * If the model marks a requirement missing but the CV explicitly names that
+ * skill, recover it. Years or depth stay missing unless the CV also shows them.
+ * The public schema has only met/missing, so an unmet depth bar is not upgraded.
+ */
+function recoverExplicitCvMentions(requirements: FitRequirement[], cvText: string, jobText: string): FitRequirement[] {
+  if (!cvText.trim()) return requirements;
+  return requirements.map((requirement) => {
+    if (requirement.status !== "missing") return requirement;
+    if (!cvExplicitlyNamesSkill(cvText, requirement.requirement)) return requirement;
+    if (requirementAsksDepth(requirement.requirement, jobText) && !cvShowsRequiredDepth(cvText, requirement.requirement)) {
+      return requirement;
+    }
+    return {
+      ...requirement,
+      status: "met",
+      evidence: honestMentionEvidence(requirement.requirement),
+    };
+  });
+}
+
 /**
  * The model often leaves an explicit nice-to-have off its list, which made a
  * real gap score 100. Add it only when the CV does not already show it.
@@ -542,7 +664,11 @@ export function reportFieldsAgree(report: FitPreviewReport): boolean {
  * fitScore is the percent of that weight the CV clearly shows.
  */
 export function scoreRequirements(model: FitModelOutput, cvText: string, jobText = ""): FitPreviewReport {
-  const requirements = mergeRequirements(model.requirements, omittedPreferred(model.requirements, cvText, jobText));
+  const requirements = recoverExplicitCvMentions(
+    mergeRequirements(model.requirements, omittedPreferred(model.requirements, cvText, jobText)),
+    cvText,
+    jobText,
+  );
   let earned = 0;
   let possible = 0;
   const met: FitRequirement[] = [];
@@ -621,7 +747,7 @@ ${jobText.slice(0, 5000)}
 CANDIDATE CV:
 ${cvText.slice(0, 8000)}
 
-List 4 to 6 concrete requirements from the advert (tools, skills, seniority, domain). Copy each requirement as a short phrase from the advert, and keep a leading "a" or "an" when the advert has one. Do not turn that phrase into a bare skill label. importance is "required" only when the advert marks it must-have, required, or essential. "Nice to have" and "preferred" are "preferred". Always include a requirement the advert explicitly calls nice to have or preferred, even when the CV does not show it. status is "met" only if the CV clearly shows it, and evidence is a short phrase copied from the CV. status is "missing" when it is not clearly shown, and evidence is one short sentence saying the CV does not mention it. Do not paste a raw CV line or a skills list.
+List 4 to 6 concrete requirements from the advert (tools, skills, seniority, domain). Copy each requirement as a short phrase from the advert, and keep a leading "a" or "an" when the advert has one. Do not turn that phrase into a bare skill label. importance is "required" only when the advert marks it must-have, required, or essential. "Nice to have" and "preferred" are "preferred". Always include a requirement the advert explicitly calls nice to have or preferred, even when the CV does not show it. Read the Skills line and every other section of the CV before marking any requirement missing. status is "met" only if the CV clearly shows it, and evidence is a short phrase copied from the CV. If the CV explicitly names that skill or tool, including on a Skills line or in an experience bullet, mark it met. status is "missing" when it is not clearly shown, and evidence is one short sentence saying the CV does not mention it. Do not paste a raw CV line or a skills list.
 
 edit is one useful change, or null. target is an existing sentence copied from the CV. rewrite must do one of these, using only facts already in the CV: (a) speak to the top missing requirement by adding adjacent evidence the CV already states, without claiming that missing skill, tool, or number; or (b) strengthen a requirement the CV already meets by adding scope, a tool, or a result written somewhere else in the CV. Do not change a number into a word, swap synonyms, or tidy grammar. If the CV has no extra fact you can add, set edit to null.`;
 }

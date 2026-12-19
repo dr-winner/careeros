@@ -161,8 +161,10 @@ export function runMockEval(): MockSampleResult[] {
     const after = Array.from({ length: 5 }, () => deriveFitReport(sample.model, sample.cvText));
     const jitter = Array.from({ length: 5 }, (_, run) => {
       if (run !== 4 || sample.id !== "analyst-gap") return deriveFitReport(sample.model, sample.cvText);
-      const requirements = sample.model.requirements.map((requirement, index) =>
-        index === 0 ? { ...requirement, status: "missing" as const } : requirement,
+      // Excel is named in the analyst CV, so a false missing is recovered.
+      // Flip weekly reporting, which the CV does not name as that phrase.
+      const requirements = sample.model.requirements.map((requirement) =>
+        requirement.requirement === "Weekly reporting" ? { ...requirement, status: "missing" as const } : requirement,
       );
       return deriveFitReport({ ...sample.model, requirements }, sample.cvText);
     });
