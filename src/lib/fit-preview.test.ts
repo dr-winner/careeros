@@ -378,6 +378,7 @@ describe("buildFitPreviewPrompt", () => {
     expect(prompt).toContain("y".repeat(8000));
     expect(prompt).not.toContain("y".repeat(8001));
     expect(prompt).toContain("Do not change a number into a word");
+    expect(prompt).toContain("Do not append a department, project, or other setting");
     expect(prompt).toContain("set edit to null");
     expect(prompt).toContain('leading "a" or "an"');
     expect(prompt).toContain("Nice to have");
@@ -417,6 +418,90 @@ describe("isStyleOnlyRewrite", () => {
       "Prepared 3 weekly sales reports in Excel for the retail team from SQL queries, which the operations team used to identify stock gaps.",
       analystCv,
     )).toBe(false);
+  });
+});
+
+const kwameAdvert = `Junior Data Analyst, Accra
+We are hiring a junior data analyst to support our finance and operations teams. You will clean and analyse business data, build reports and dashboards, and present findings to managers.
+Must have: SQL for querying databases, advanced Microsoft Excel (pivot tables, lookups), Power BI for dashboards, and Python for data cleaning.
+Bachelor's degree in statistics, computer science, or a related field. Fresh graduates are welcome to apply.`;
+
+const kwameCv = `Kwame Boateng
+Kumasi, Ghana
+Recent graduate, BSc Statistics, Kwame Nkrumah University of Science and Technology (KNUST), 2026
+National Service Personnel, Statistics Department, KNUST, 2025 to 2026
+Cleaned survey data for departmental research projects using Excel.
+Wrote SQL queries to pull student records from the department database and prepared monthly summary tables.
+Built pivot tables and used VLOOKUP to reconcile attendance records.
+Final year project: analysed household expenditure data from 400 survey responses using Excel and SQL.
+Skills: Microsoft Excel, SQL, data cleaning, report writing.`;
+
+const kwameSqlBullet = "Wrote SQL queries to pull student records from the department database and prepared monthly summary tables.";
+const kwamePivotBullet = "Built pivot tables and used VLOOKUP to reconcile attendance records.";
+const kwamePowerBiSuggestion = "If you have used Power BI, add a bullet naming the dashboard and who used it.";
+
+function kwameModel(edit: FitModelOutput["edit"]): FitModelOutput {
+  return {
+    requirements: [
+      requirement("SQL for querying databases", "met", "required", "Wrote SQL queries."),
+      requirement("advanced Microsoft Excel (pivot tables, lookups)", "met", "required", "Built pivot tables and used VLOOKUP."),
+      requirement("Power BI for dashboards", "missing", "required", "The CV does not mention it."),
+      requirement("Python for data cleaning", "missing", "required", "The CV does not mention it."),
+      requirement("Bachelor's degree in statistics, computer science, or a related field", "met", "required", "BSc Statistics."),
+    ],
+    edit,
+  };
+}
+
+describe("junior analyst filler edits", () => {
+  it("drops a SQL rewrite that only appends departmental reporting", () => {
+    const rewrite = "Wrote SQL queries to pull student records from the department database and prepared monthly summary tables for departmental reporting.";
+    expect(isStyleOnlyRewrite(kwameSqlBullet, rewrite, kwameCv)).toBe(true);
+
+    const report = scoreRequirements(kwameModel({ target: kwameSqlBullet, rewrite }), kwameCv, kwameAdvert);
+    expect(report.fitScore).toBe(60);
+    expect(report.verdict).toBe("Good Fit");
+    expect(report.missingCount).toBe(2);
+    expect(report.teaser.startsWith("Your biggest gap is Power BI for dashboards.")).toBe(true);
+    expect(report.edit).toBeNull();
+    expect(report.suggestion).toBe(kwamePowerBiSuggestion);
+    expect(report.teaser).not.toMatch(/Python/i);
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("drops a pivot-table rewrite that only appends departmental research projects", () => {
+    const rewrite = "Built pivot tables and used VLOOKUP to reconcile attendance records for departmental research projects.";
+    expect(isStyleOnlyRewrite(kwamePivotBullet, rewrite, kwameCv)).toBe(true);
+
+    const report = scoreRequirements(kwameModel({ target: kwamePivotBullet, rewrite }), kwameCv, kwameAdvert);
+    expect(report.fitScore).toBe(60);
+    expect(report.missingCount).toBe(2);
+    expect(report.edit).toBeNull();
+    expect(report.suggestion).toBe(kwamePowerBiSuggestion);
+    expect(`${report.edit?.rewrite ?? ""} ${report.suggestion ?? ""}`).not.toMatch(/\bPython\b/);
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("keeps a rewrite that brings Excel, already named on the CV, into the SQL bullet", () => {
+    const rewrite = "Wrote SQL queries to pull student records from the department database and prepared monthly summary tables in Excel.";
+    expect(isStyleOnlyRewrite(kwameSqlBullet, rewrite, kwameCv)).toBe(false);
+
+    const report = scoreRequirements(kwameModel({ target: kwameSqlBullet, rewrite }), kwameCv, kwameAdvert);
+    expect(report.fitScore).toBe(60);
+    expect(report.edit).toEqual({ target: kwameSqlBullet, rewrite });
+    expect(report.edit?.rewrite).toContain("Excel");
+    expect(report.edit?.rewrite).not.toMatch(/Power BI|Python/i);
+    expect(report.suggestion).toBeNull();
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("keeps a rewrite that adds the 400 survey responses already stated in the CV", () => {
+    const rewrite = "Wrote SQL queries to pull student records from the department database, analysed household expenditure data from 400 survey responses, and prepared monthly summary tables.";
+    const report = scoreRequirements(kwameModel({ target: kwameSqlBullet, rewrite }), kwameCv, kwameAdvert);
+    expect(report.edit?.rewrite).toContain("400 survey responses");
+    expect(report.edit?.rewrite).not.toMatch(/Power BI|Python/i);
+    expect(report.suggestion).toBeNull();
+    expect(reportFieldsAgree(report)).toBe(true);
   });
 });
 
