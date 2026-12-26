@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { createCompletion, captureException } = vi.hoisted(() => ({
   createCompletion: vi.fn(),
@@ -23,8 +23,11 @@ import {
   generateWithFallback,
   getAiOutage,
   groqMaxCompletionTokens,
+  GROQ_CHAT_MODEL,
   GROQ_REASONING_TOKEN_FLOOR,
   responseFormatForProvider,
+  TOKENROUTER_CHAT_MODEL,
+  usableMessageText,
 } from "./ai";
 import { clearCachedValue } from "./job-cache";
 
@@ -155,5 +158,105 @@ describe("generateWithFallback outage", () => {
     ].join("\n");
     expect(forwarded).not.toContain(marker);
     expect(forwarded).not.toContain("candidate text");
+  });
+});
+
+describe("usableMessageText", () => {
+  it("reads JSON from reasoning_content when content is empty", () => {
+    expect(usableMessageText({ content: "", reasoning_content: '{"requirements":[]}' }, true)).toBe('{"requirements":[]}');
+    expect(usableMessageText({ content: "   ", reasoning: '{"edit":null}' }, true)).toBe('{"edit":null}');
+  });
+
+  it("keeps assistant content when it already contains JSON", () => {
+    expect(usableMessageText({
+      content: '{"requirements":[{"requirement":"SQL"}]}',
+      reasoning_content: '{"decoy":true}',
+    }, true)).toContain("SQL");
+  });
+});
+
+describe("generateWithFallback recovery", () => {
+  const keys = ["GROQ_API_KEY", "TOKENROUTER_API_KEY", "OPENAI_API_KEY"] as const;
+  const previous: Partial<Record<(typeof keys)[number], string | undefined>> = {};
+  const validFitJson = JSON.stringify({
+    requirements: [{ requirement: "SQL", status: "met", evidence: "Wrote SQL queries.", importance: "required" }],
+    edit: null,
+  });
+
+  beforeEach(() => {
+    for (const key of keys) previous[key] = process.env[key];
+    process.env.GROQ_API_KEY = "test-groq";
+    process.env.TOKENROUTER_API_KEY = "test-tokenrouter";
+    process.env.OPENAI_API_KEY = "test-openai";
+    createCompletion.mockReset();
+  });
+
+  afterEach(() => {
+    clearCachedValue(AI_OUTAGE_CACHE_KEY);
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+    vi.restoreAllMocks();
+  });
+
+  it("uses the live TokenRouter free model after Groq rejects the schema", async () => {
+    const marker = "UNIQUE_CV_MARKER pasted CV";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    createCompletion
+      .mockResolvedValueOnce({
+        choices: [{ finish_reason: "stop", message: { content: '{"hello":"not-a-fit-report"}' } }],
+      })
+      .mockResolvedValueOnce({
+        choices: [{ finish_reason: "stop", message: { content: validFitJson } }],
+      });
+
+    const result = await generateWithFallback(`candidate text ${marker}`, "system", {
+      json: true,
+      validate: (value) => Array.isArray(value.requirements),
+    });
+
+    expect(result).toEqual({ text: validFitJson, model: `tokenrouter-${TOKENROUTER_CHAT_MODEL}` });
+    expect(TOKENROUTER_CHAT_MODEL).toBe("deepseek/deepseek-v4.1-flash-1214-free");
+    expect(createCompletion.mock.calls[0]?.[0]).toMatchObject({ model: GROQ_CHAT_MODEL });
+    expect(createCompletion.mock.calls[1]?.[0]).toMatchObject({
+      model: TOKENROUTER_CHAT_MODEL,
+      reasoning_effort: "low",
+    });
+    expect(createCompletion).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls.flat().map(String).join("\n")).not.toContain(marker);
+  });
+
+  it("recovers a TokenRouter answer that arrived only in reasoning_content", async () => {
+    createCompletion
+      .mockRejectedValueOnce(Object.assign(new Error("groq down"), { name: "APIError", status: 503 }))
+      .mockResolvedValueOnce({
+        choices: [{ finish_reason: "stop", message: { content: "", reasoning_content: validFitJson } }],
+      });
+
+    await expect(generateWithFallback("prompt", "system", {
+      json: true,
+      validate: (value) => Array.isArray(value.requirements),
+    })).resolves.toEqual({ text: validFitJson, model: `tokenrouter-${TOKENROUTER_CHAT_MODEL}` });
+    expect(createCompletion).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls through to OpenAI when Groq and TokenRouter both fail", async () => {
+    createCompletion
+      .mockRejectedValueOnce(Object.assign(new Error("groq schema"), { name: "BadRequestError", status: 400 }))
+      .mockRejectedValueOnce(Object.assign(new Error("model missing"), { name: "NotFoundError", status: 404 }))
+      .mockResolvedValueOnce({
+        choices: [{ finish_reason: "stop", message: { content: validFitJson } }],
+      });
+
+    await expect(generateWithFallback("prompt", "system", { json: true })).resolves.toEqual({
+      text: validFitJson,
+      model: "gpt-4o-mini",
+    });
+    expect(createCompletion.mock.calls.map((call) => call[0]?.model)).toEqual([
+      GROQ_CHAT_MODEL,
+      TOKENROUTER_CHAT_MODEL,
+      "gpt-4o-mini",
+    ]);
   });
 });

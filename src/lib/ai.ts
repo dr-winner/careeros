@@ -14,7 +14,8 @@ const REQUEST_TIMEOUT_MS = 25_000;
 /** Groq production IDs. llama-3.3-70b-versatile and llama-3.1-8b-instant shut down 2026-08-16. */
 export const GROQ_CHAT_MODEL = "openai/gpt-oss-120b";
 export const GROQ_FAST_MODEL = "openai/gpt-oss-20b";
-export const TOKENROUTER_CHAT_MODEL = "z-ai/glm-5.3-free";
+/** TokenRouter free chat model. z-ai/glm-5.3-free left the live catalog in Nov 2026. */
+export const TOKENROUTER_CHAT_MODEL = "deepseek/deepseek-v4.1-flash-1214-free";
 const TOKENROUTER_DEFAULT_BASE_URL = "https://api.tokenrouter.com/v1";
 
 /** GPT-OSS spends completion tokens on hidden reasoning before any content. */
@@ -48,13 +49,28 @@ export function extractJsonObject(text: string): Record<string, unknown> | null 
   return null;
 }
 
+type ProviderMessage = {
+  content?: string | null;
+  reasoning_content?: string | null;
+  reasoning?: string | null;
+};
+
+/** Prefer assistant content; some TokenRouter models put the answer in reasoning fields. */
+export function usableMessageText(message: ProviderMessage | null | undefined, wantJson: boolean): string {
+  const content = message?.content?.trim() ?? "";
+  if (content && (!wantJson || extractJsonObject(content))) return content;
+  const reasoning = message?.reasoning_content?.trim() || message?.reasoning?.trim() || "";
+  if (reasoning && (!wantJson || extractJsonObject(reasoning))) return reasoning;
+  return content || reasoning;
+}
+
 function requireUsableText(
-  completion: { choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } | null }> },
+  completion: { choices?: Array<{ finish_reason?: string | null; message?: ProviderMessage | null }> },
   provider: string,
   wantJson: boolean,
 ): string {
   const choice = completion.choices?.[0];
-  const text = choice?.message?.content?.trim() ?? "";
+  const text = usableMessageText(choice?.message, wantJson);
   if (!text) {
     throw new Error(`${provider} returned empty content (finish_reason=${choice?.finish_reason || "unknown"})`);
   }
@@ -234,7 +250,7 @@ export async function getAiOutage(): Promise<AiOutageRecord | null> {
 //
 // Used for: job fit analysis, cover letters, skill extraction, interview
 // questions, CV analysis. Groq GPT-OSS is the free/cheap primary path.
-// Falls back to TokenRouter GLM, then OpenAI gpt-4o-mini (JSON mode).
+// Falls back to TokenRouter, then OpenAI gpt-4o-mini (JSON mode).
 
 export async function generateWithFallback(
   prompt: string,
@@ -278,7 +294,7 @@ export async function generateWithFallback(
     }
   }
 
-  // ── Tier 2: TokenRouter GLM ─────────────────────────────────────────────
+  // ── Tier 2: TokenRouter ────────────────────────────────────────────────
   if (process.env.TOKENROUTER_API_KEY) {
     try {
       const client = getTokenRouterClient();
@@ -290,8 +306,11 @@ export async function generateWithFallback(
         ],
         max_tokens: maxTokens,
         temperature,
+        // Free DeepSeek on TokenRouter defaults to high reasoning, which can
+        // spend the whole max_tokens budget before any JSON content.
+        reasoning_effort: "low",
         ...responseFormatForProvider("tokenrouter", wantJson, options.jsonSchema),
-      });
+      } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
       const text = acceptedText(requireUsableText(completion, "tokenrouter", wantJson), "tokenrouter", options.validate);
       recordSuccess();
       return { text, model: `tokenrouter-${TOKENROUTER_CHAT_MODEL}` };
