@@ -8,7 +8,7 @@ import { PostHogProvider } from "@/components/posthog-provider";
 export const metadata: Metadata = {
   title: "CareerOS — Your AI Career Agent",
   description:
-    "Stop applying blind. CareerOS uses AI to analyze your CV fit, optimize your application, and prepare you for interviews — built for African job seekers.",
+    "Check a CV against a job advert for free, then use a CareerOS account to watch jobs, score them against a saved CV, review an application pack, and follow up.",
   keywords: ["career", "job search", "AI", "CV", "Ghana", "Africa", "interview prep"],
   authors: [{ name: "CareerOS" }],
   metadataBase: new URL("https://careeros.live"),
