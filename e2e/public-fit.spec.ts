@@ -197,6 +197,7 @@ test("sign-up without a fit handoff does not show the carried-check banner", asy
   await expect(page.getByText("Watch scored jobs")).toBeVisible();
   await expect(page.getByText("Your fit check is still here")).toHaveCount(0);
   await expect(page.getByText("ready in this tab")).toHaveCount(0);
+  await expect(page.getByText("Loading sign up…")).toHaveCount(0);
 });
 
 test("the worked example uses the same report structure as a real fit result", async ({ page }) => {
