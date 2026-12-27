@@ -164,3 +164,113 @@ describe("buildFitPreviewPrompt skills reminder", () => {
     expect(prompt).toContain("Skills: written English, Excel, customer complaints.");
   });
 });
+
+const juniorAnalystAdvert = `Junior Data Analyst, Accra
+Requirements:
+- SQL
+- Advanced Microsoft Excel
+- Power BI
+- Python
+- A related bachelor's degree
+Fresh graduates are welcome to apply.`;
+
+const kwameCv = `Kwame Boateng
+BSc Statistics, KNUST
+Statistics Department, KNUST, 2025 to 2026
+Cleaned survey data for departmental research projects using Excel.
+Wrote SQL queries to pull student records from the department database and prepared monthly summary tables.
+Built pivot tables and used VLOOKUP to reconcile attendance records.
+Skills: SQL, Excel, pivot tables, VLOOKUP.`;
+
+function analystRequirements(excelStatus: "met" | "missing"): FitModelOutput {
+  return {
+    requirements: [
+      requirement("SQL", "met", "required", "Wrote SQL queries to pull student records."),
+      requirement(
+        "Advanced Microsoft Excel",
+        excelStatus,
+        "required",
+        excelStatus === "met"
+          ? "Built pivot tables and used VLOOKUP."
+          : "The CV does not mention advanced Microsoft Excel.",
+      ),
+      requirement("Power BI", "missing", "required", "The CV does not mention Power BI."),
+      requirement("Python", "missing", "required", "The CV does not mention Python."),
+      requirement("A related bachelor's degree", "met", "required", "BSc Statistics, KNUST."),
+    ],
+    edit: null,
+  };
+}
+
+describe("advanced Excel evidence on the junior analyst CV", () => {
+  it("keeps the same 60% Good Fit whether the model marks advanced Excel met or missing", () => {
+    const markedMet = scoreRequirements(analystRequirements("met"), kwameCv, juniorAnalystAdvert);
+    const markedMissing = scoreRequirements(analystRequirements("missing"), kwameCv, juniorAnalystAdvert);
+
+    for (const report of [markedMet, markedMissing]) {
+      expect(report.fitScore).toBe(60);
+      expect(report.verdict).toBe("Good Fit");
+      expect(report.matchedSkills).toEqual(["SQL", "Advanced Microsoft Excel", "A related bachelor's degree"]);
+      expect(report.matchedSkills).not.toContain("Power BI");
+      expect(report.matchedSkills).not.toContain("Python");
+      expect(report.missingCount).toBe(2);
+      expect(report.teaser.startsWith("Your biggest gap is Power BI.")).toBe(true);
+      expect(report.teaser).not.toMatch(/does not mention advanced Microsoft Excel/i);
+      expect(report.teaser).not.toMatch(/Excel/i);
+      expect(reportFieldsAgree(report)).toBe(true);
+    }
+
+    expect(markedMissing).toEqual(markedMet);
+  });
+
+  it("recovers advanced Excel when the model copies the skill as Microsoft Excel", () => {
+    const model = analystRequirements("missing");
+    model.requirements[1] = requirement("Microsoft Excel", "missing", "required", "The CV does not mention advanced Microsoft Excel.");
+    const report = scoreRequirements(model, kwameCv, juniorAnalystAdvert);
+
+    expect(report.fitScore).toBe(60);
+    expect(report.verdict).toBe("Good Fit");
+    expect(report.matchedSkills).toContain("Microsoft Excel");
+    expect(report.matchedSkills).not.toContain("Power BI");
+    expect(report.matchedSkills).not.toContain("Python");
+    expect(report.teaser).not.toMatch(/does not mention advanced Microsoft Excel/i);
+    expect(reportFieldsAgree(report)).toBe(true);
+  });
+
+  it("does not treat a CV that only lists Excel as advanced Excel", () => {
+    const listedOnlyCv = `Ama Owusu
+Records assistant, Accra, 2024 to 2025
+Updated weekly attendance lists for the school office.
+Skills: Excel.`;
+    const report = scoreRequirements({
+      requirements: [
+        requirement("SQL", "met", "required", "Shown in the CV."),
+        requirement("Advanced Microsoft Excel", "missing", "required", "The CV does not mention advanced Microsoft Excel."),
+        requirement("Power BI", "missing", "required", "The CV does not mention Power BI."),
+        requirement("Python", "missing", "required", "The CV does not mention Python."),
+        requirement("A related bachelor's degree", "missing", "required", "The CV does not mention a related bachelor's degree."),
+      ],
+      edit: null,
+    }, listedOnlyCv, juniorAnalystAdvert);
+
+    expect(report.matchedSkills).toEqual(["SQL"]);
+    expect(report.matchedSkills).not.toContain("Advanced Microsoft Excel");
+    expect(report.fitScore).toBe(20);
+    expect(report.teaser.startsWith("Your biggest gap is Advanced Microsoft Excel.")).toBe(true);
+  });
+
+  it("still leaves a years bar missing when the CV shows Excel work but no years", () => {
+    const report = scoreRequirements({
+      requirements: [
+        requirement("SQL", "met", "required", "Wrote SQL queries."),
+        requirement("5 years of Excel", "missing", "required", "The CV does not show 5 years of Excel."),
+      ],
+      edit: null,
+    }, kwameCv, "Data Analyst. Must have: SQL and 5 years of Excel.");
+
+    expect(report.matchedSkills).toEqual(["SQL"]);
+    expect(report.missingCount).toBe(1);
+    expect(report.teaser.startsWith("Your biggest gap is 5 years of Excel.")).toBe(true);
+    expect(report.fitScore).toBe(50);
+  });
+});

@@ -485,6 +485,9 @@ const VENDOR_PREFIX = /^(?:microsoft|google|amazon|adobe)\s+/i;
 const QUALITY_PREFIX = /^(?:(?:strong|excellent|good|solid|clear|effective|proven)\s+)+/i;
 const EXPERIENCE_PREFIX = /^(?:experience(?:\s+(?:with|in|using|handling))?|knowledge of|familiarity with|proficiency (?:in|with)|ability to(?: use)?)\s+/i;
 const DEPTH_OR_YEARS = /\b(?:\d+\+?\s*years?|advanced|expert|senior|deep|extensive)\b/i;
+const YEARS_BAR = /\b\d+\+?\s*years?\b/i;
+// Pivot tables and lookup formulas are stronger Excel work than a Skills-line mention.
+const EXCEL_DEPTH_EVIDENCE = /\b(?:pivot tables?|vlookup|hlookup|xlookup|index match|macros?|vba|power query)\b/;
 
 function normalizeMentionText(text: string): string {
   return text
@@ -548,25 +551,52 @@ function cvExplicitlyNamesSkill(cvText: string, requirement: string): boolean {
   return mentionCandidates(requirement).some((phrase) => containsMention(haystack, phrase));
 }
 
-function requirementAsksDepth(requirement: string, jobText: string): boolean {
-  if (DEPTH_OR_YEARS.test(requirement)) return true;
-  if (!jobText.trim()) return false;
+function advertWindowAroundSkill(requirement: string, jobText: string): string | null {
+  if (!jobText.trim()) return null;
   const core = coreSkillPhrase(requirement);
-  if (!core) return false;
+  if (!core) return null;
   const advert = normalizeMentionText(jobText);
   const index = advert.indexOf(core);
-  if (index < 0) return DEPTH_OR_YEARS.test(jobText) && containsMention(` ${advert} `, core);
-  const window = advert.slice(Math.max(0, index - 40), index + core.length + 40);
-  return DEPTH_OR_YEARS.test(window);
+  if (index < 0) return containsMention(` ${advert} `, core) ? advert : null;
+  return advert.slice(Math.max(0, index - 40), index + core.length + 40);
 }
 
-function cvShowsRequiredDepth(cvText: string, requirement: string): boolean {
+function requirementAsksDepth(requirement: string, jobText: string): boolean {
+  if (DEPTH_OR_YEARS.test(requirement)) return true;
+  const window = advertWindowAroundSkill(requirement, jobText);
+  return Boolean(window && DEPTH_OR_YEARS.test(window));
+}
+
+function requirementAsksYears(requirement: string, jobText: string): boolean {
+  if (YEARS_BAR.test(requirement)) return true;
+  const window = advertWindowAroundSkill(requirement, jobText);
+  return Boolean(window && YEARS_BAR.test(window));
+}
+
+function requirementIsExcel(requirement: string): boolean {
+  const core = coreSkillPhrase(requirement);
+  return Boolean(core && /(?:^|\s)excel$/.test(core));
+}
+
+function cvShowsExcelDepth(cvText: string): boolean {
+  return EXCEL_DEPTH_EVIDENCE.test(mentionHaystack(cvText));
+}
+
+function cvShowsRequiredDepth(cvText: string, requirement: string, jobText: string): boolean {
   const haystack = mentionHaystack(cvText);
   if (!haystack) return false;
   if (/\b\d+\s*years?\b/.test(haystack) && DEPTH_OR_YEARS.test(requirement)) {
     return cvExplicitlyNamesSkill(cvText, requirement);
   }
-  return /\b(?:advanced|expert|senior|deep|extensive)\b/.test(haystack) && cvExplicitlyNamesSkill(cvText, requirement);
+  if (/\b(?:advanced|expert|senior|deep|extensive)\b/.test(haystack) && cvExplicitlyNamesSkill(cvText, requirement)) {
+    return true;
+  }
+  // A CV that only lists Excel is not advanced. Pivot tables, VLOOKUP, and
+  // similar Excel work are. Years bars still need years on the CV.
+  return requirementIsExcel(requirement)
+    && !requirementAsksYears(requirement, jobText)
+    && cvShowsExcelDepth(cvText)
+    && cvExplicitlyNamesSkill(cvText, requirement);
 }
 
 function honestMentionEvidence(requirement: string): string {
@@ -576,15 +606,17 @@ function honestMentionEvidence(requirement: string): string {
 
 /**
  * If the model marks a requirement missing but the CV explicitly names that
- * skill, recover it. Years or depth stay missing unless the CV also shows them.
- * The public schema has only met/missing, so an unmet depth bar is not upgraded.
+ * skill, recover it. Years stay missing unless the CV also shows them. Depth
+ * stays missing unless the CV uses a depth word, or for Excel, shows stronger
+ * Excel work such as pivot tables or VLOOKUP. The public schema has only
+ * met/missing, so an unmet depth bar is not upgraded.
  */
 function recoverExplicitCvMentions(requirements: FitRequirement[], cvText: string, jobText: string): FitRequirement[] {
   if (!cvText.trim()) return requirements;
   return requirements.map((requirement) => {
     if (requirement.status !== "missing") return requirement;
     if (!cvExplicitlyNamesSkill(cvText, requirement.requirement)) return requirement;
-    if (requirementAsksDepth(requirement.requirement, jobText) && !cvShowsRequiredDepth(cvText, requirement.requirement)) {
+    if (requirementAsksDepth(requirement.requirement, jobText) && !cvShowsRequiredDepth(cvText, requirement.requirement, jobText)) {
       return requirement;
     }
     return {
