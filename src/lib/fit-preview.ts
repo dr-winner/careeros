@@ -614,6 +614,44 @@ function omittedPreferred(requirements: FitRequirement[], cvText: string, jobTex
   return extras;
 }
 
+const ELIGIBILITY_CLAUSE = /\b(?:(?:fresh|recent|new)\s+graduates?(?:\s+(?:are|is)\s+welcome(?:\s+to\s+apply)?)?|welcome to apply|(?:candidates?|applicants?|applications?)\s+(?:are|is)\s+welcome|(?:are|is)\s+welcome|(?:junior|entry)[- ]level(?:\s+eligibility)?|eligibility)\b/gi;
+
+const ELIGIBILITY_REMAINDER_STOP = new Set([
+  ...STOP_WORDS,
+  ...RELEVANCE_STOP,
+  "junior", "senior", "entry", "level", "role", "position", "candidate", "candidates",
+  "applicant", "applicants", "application", "applications", "graduate", "graduates",
+  "fresh", "recent", "welcome", "apply", "open", "hiring", "eligibility", "eligible",
+]);
+
+/**
+ * Eligibility and openness notes are not requirements a CV can show or miss.
+ * "Fresh graduates are welcome" and "a junior level" must not move the score.
+ * A real skill, degree, or years bar in the same phrase is kept.
+ */
+function isEligibilityNote(requirement: string): boolean {
+  const text = cleanRequirement(requirement);
+  if (!text) return false;
+  const flagged = new RegExp(ELIGIBILITY_CLAUSE.source, "i").test(text)
+    || /^(?:a |an |the )?(?:junior|entry[- ]level|graduate(?:[- ]level)?)$/i.test(requirementKey(text));
+  if (!flagged) return false;
+  const remainder = text
+    .replace(/\([^)]*\)/g, " ")
+    .replace(new RegExp(ELIGIBILITY_CLAUSE.source, "gi"), " ")
+    .toLowerCase()
+    .replace(/[^a-z0-9+#.\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const tokens = remainder.split(/\s+/).filter((token) => (
+    token.length >= 3 && !ELIGIBILITY_REMAINDER_STOP.has(token) && !/^\d+$/.test(token)
+  ));
+  return tokens.length === 0;
+}
+
+function withoutEligibilityNotes(requirements: FitRequirement[]): FitRequirement[] {
+  return requirements.filter((requirement) => !isEligibilityNote(requirement.requirement));
+}
+
 function mergeRequirements(requirements: FitRequirement[], extras: FitRequirement[]): FitRequirement[] {
   if (extras.length === 0) return requirements.slice(0, 8);
   const kept = [...requirements];
@@ -664,11 +702,11 @@ export function reportFieldsAgree(report: FitPreviewReport): boolean {
  * fitScore is the percent of that weight the CV clearly shows.
  */
 export function scoreRequirements(model: FitModelOutput, cvText: string, jobText = ""): FitPreviewReport {
-  const requirements = recoverExplicitCvMentions(
+  const requirements = withoutEligibilityNotes(recoverExplicitCvMentions(
     mergeRequirements(model.requirements, omittedPreferred(model.requirements, cvText, jobText)),
     cvText,
     jobText,
-  );
+  ));
   let earned = 0;
   let possible = 0;
   const met: FitRequirement[] = [];
@@ -747,7 +785,7 @@ ${jobText.slice(0, 5000)}
 CANDIDATE CV:
 ${cvText.slice(0, 8000)}
 
-List 4 to 6 concrete requirements from the advert (tools, skills, seniority, domain). Copy each requirement as a short phrase from the advert, and keep a leading "a" or "an" when the advert has one. Do not turn that phrase into a bare skill label. importance is "required" only when the advert marks it must-have, required, or essential. "Nice to have" and "preferred" are "preferred". Always include a requirement the advert explicitly calls nice to have or preferred, even when the CV does not show it. Read the Skills line and every other section of the CV before marking any requirement missing. status is "met" only if the CV clearly shows it, and evidence is a short phrase copied from the CV. If the CV explicitly names that skill or tool, including on a Skills line or in an experience bullet, mark it met. status is "missing" when it is not clearly shown, and evidence is one short sentence saying the CV does not mention it. Do not paste a raw CV line or a skills list.
+List 4 to 6 concrete requirements from the advert (tools, skills, seniority, domain). Copy each requirement as a short phrase from the advert, and keep a leading "a" or "an" when the advert has one. Do not turn that phrase into a bare skill label. Do not list eligibility notes such as who may apply, junior-level openness, or that fresh graduates are welcome. importance is "required" only when the advert marks it must-have, required, or essential. "Nice to have" and "preferred" are "preferred". Always include a requirement the advert explicitly calls nice to have or preferred, even when the CV does not show it. Read the Skills line and every other section of the CV before marking any requirement missing. status is "met" only if the CV clearly shows it, and evidence is a short phrase copied from the CV. If the CV explicitly names that skill or tool, including on a Skills line or in an experience bullet, mark it met. status is "missing" when it is not clearly shown, and evidence is one short sentence saying the CV does not mention it. Do not paste a raw CV line or a skills list.
 
 edit is one useful change, or null. target is an existing sentence copied from the CV. rewrite must do one of these, using only facts already in the CV: (a) speak to the top missing requirement by adding adjacent evidence the CV already states, without claiming that missing skill, tool, or number; or (b) strengthen a requirement the CV already meets by adding scope, a tool, or a result written somewhere else in the CV. Do not change a number into a word, swap synonyms, or tidy grammar. If the CV has no extra fact you can add, set edit to null.`;
 }
