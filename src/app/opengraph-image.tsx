@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 
 export const runtime = "edge";
-export const alt = "CareerOS — Check your CV against a job advert. Free, no account needed.";
+export const alt = "CareerOS — Check your CV against a job advert. Free, no account needed. A free account can keep going after the report.";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -95,7 +95,7 @@ export default function Image() {
             maxWidth: 980,
           }}
         >
-          Check your CV against a job advert
+          Know your fit, then keep going
         </h1>
 
         <p
@@ -108,7 +108,7 @@ export default function Image() {
             lineHeight: 1.4,
           }}
         >
-          Free, no account needed.
+          Free fit check, no account needed.
         </p>
 
         {/* Stats row */}

@@ -22,7 +22,7 @@ test("the sample is labeled, free, and never calls the scorer or carries a resul
   const checker = page.locator("#fit-check");
   await expect(checker.getByRole("heading", { name: "Example: Data Analyst" })).toBeFocused();
   await expect(checker.getByText("Fictional advert and CV · illustrative score")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Continue with a free account" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Save this check on a free account" })).toHaveCount(0);
   await expect.poll(() => calls).toBe(0);
   expect(await page.evaluate(() => sessionStorage.getItem("careeros_fit_summary_v1"))).toBeNull();
   expect(await page.evaluate(() => sessionStorage.getItem("careeros_fit_handoff_v1"))).toBeNull();
@@ -94,7 +94,9 @@ test("continuing to an account keeps the paste in this tab and out of the addres
   await expect(page.getByText("If you do not continue, they are not kept.")).toBeVisible();
 
   await expect(page.getByRole("button", { name: "Copy next step" })).toBeVisible();
-  await page.getByRole("link", { name: "Continue with a free account" }).click();
+  await expect(page.locator("#fit-check").getByRole("heading", { name: "A free account can keep this search going." })).toBeVisible();
+  await expect(page.locator("#fit-check").getByText("CareerOS never submits the application.")).toBeVisible();
+  await page.getByRole("link", { name: "Save this check on a free account" }).click();
   await expect(page).toHaveURL(/\/sign-up/);
   const address = decodeURIComponent(page.url());
   expect(address).not.toContain("Power BI");
@@ -191,8 +193,11 @@ test("an honest suggestion is shown when there is no usable rewrite", async ({ p
 
 test("sign-up without a fit handoff does not show the carried-check banner", async ({ page }) => {
   await page.goto("/sign-up");
+  await expect(page.getByRole("heading", { name: "Keep going after the fit check." })).toBeVisible();
+  await expect(page.getByText("Watch scored jobs")).toBeVisible();
   await expect(page.getByText("Your fit check is still here")).toHaveCount(0);
   await expect(page.getByText("ready in this tab")).toHaveCount(0);
+  await expect(page.getByText("Loading sign up…")).toHaveCount(0);
 });
 
 test("the worked example uses the same report structure as a real fit result", async ({ page }) => {
@@ -244,6 +249,8 @@ test("the homepage fits a narrow phone and keeps the checker reachable", async (
   await page.setViewportSize({ width: 320, height: 740 });
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Know your fit");
+  await expect(page.getByRole("heading", { name: "The check is the start. A free account can keep going." })).toBeVisible();
+  await expect(page.getByText("Watch scored jobs")).toBeVisible();
   const width = await page.evaluate(() => ({
     viewport: window.innerWidth,
     site: document.documentElement.scrollWidth,

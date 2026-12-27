@@ -16,14 +16,14 @@ export default function Hero() {
     <section className={styles.hero} aria-labelledby="home-title">
       <div className={`${styles.wrap} ${styles.heroLayout}`}>
         <div>
-          <p className={styles.eyebrow}>A better way to prepare your application</p>
+          <p className={styles.eyebrow}>A career agent for the next application</p>
           <h1 id="home-title" className={styles.headline}>Know your fit <em>before you apply.</em></h1>
-          <p className={styles.summary}>Compare a job advert with your CV. See what your experience already shows, what’s missing, and one useful edit before you send it.</p>
+          <p className={styles.summary}>Compare a job advert with your CV. See what your experience already shows, what’s missing, and one useful edit before you send it. No account needed.</p>
           <div className={styles.heroActions}>
             <a href="#fit-check" className={styles.button} onClick={() => posthog?.capture("fit_cta_clicked", { placement: "hero" })}>Check my fit <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="m5 5 9 9m0-6v6H8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg></a>
             <Link href="/cv-fit-check#fit-example" className={styles.secondary}>See a worked example</Link>
           </div>
-          <p className={styles.note}>Free, no account needed. Built in Ghana for job seekers everywhere.</p>
+          <p className={styles.note}>Free, no account needed. Built in Ghana for job seekers everywhere. After the report, a free account can watch jobs, score them against your saved CV, prepare a pack you review, and remind you to follow up.</p>
         </div>
         <figure className={styles.board} aria-label="Illustrative fit check for a Data Analyst role">
           <div className={styles.boardHeader}><span>CareerOS / Fit report</span><span className={styles.sample}>Worked example</span></div>

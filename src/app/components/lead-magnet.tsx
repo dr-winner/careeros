@@ -6,6 +6,7 @@ import { clearFitHandoff, saveFitHandoff } from "@/lib/fit-handoff";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { fitReportCopyLabel, fitReportCopyText } from "@/lib/fit-preview-view";
 import { FIT_EXAMPLE_RESULT } from "@/lib/fit-example";
+import { ACCOUNT_CONTINUE_LABEL, ACCOUNT_PATH_STEPS } from "@/lib/account-path";
 import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
 import { usePostHog } from "posthog-js/react";
@@ -134,7 +135,7 @@ export default function LeadMagnet() {
             <p className={styles.eyebrow}>The fit checker / Free to use</p>
             <h2 id="fit-check-heading" className={styles.title}>Put your CV to the test.</h2>
           </div>
-          <p className={styles.summary}>Two short steps. See what fits and what needs more evidence. No account or file upload needed.</p>
+          <p className={styles.summary}>Two short steps. See what fits and what needs more evidence. No account or file upload needed. After the report, a free account can keep going if you want it to.</p>
         </header>
         <div className={styles.desk}>
           <div className={styles.rail}>
@@ -216,6 +217,18 @@ export default function LeadMagnet() {
                   titleTabIndex={-1}
                   titleRef={(element) => { focusTarget.current = element; }}
                 />
+                {!isExample && !(authLoaded && isSignedIn) && (
+                  <div className={styles.nextPanel}>
+                    <p className={styles.eyebrow}>After this report</p>
+                    <h3>A free account can keep this search going.</h3>
+                    <ul>
+                      {ACCOUNT_PATH_STEPS.map((step) => (
+                        <li key={step.title}><strong>{step.title}.</strong> {step.body}</li>
+                      ))}
+                    </ul>
+                    <p>Choosing an account keeps this CV and advert in this tab so you can save them after you sign up.</p>
+                  </div>
+                )}
                 <div className={styles.copyRow}>
                   <button
                     type="button"
@@ -242,7 +255,7 @@ export default function LeadMagnet() {
                     <Link href="/dashboard" onClick={rememberForAccount("dashboard")} className={styles.button}>Save this check on my account</Link>
                   ) : (
                     <>
-                      <Link href="/sign-up" onClick={rememberForAccount("sign-up")} className={styles.button}>Continue with a free account</Link>
+                      <Link href="/sign-up" onClick={rememberForAccount("sign-up")} className={styles.button}>{ACCOUNT_CONTINUE_LABEL}</Link>
                       <Link href="/sign-in" onClick={rememberForAccount("sign-in")} className={styles.secondary}>Sign in</Link>
                     </>
                   ))}

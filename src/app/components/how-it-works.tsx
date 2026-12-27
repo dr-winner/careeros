@@ -22,7 +22,7 @@ export default function HowItWorks() {
             </li>
           ))}
         </ol>
-        <p className={styles.note}>Already using CareerOS to track roles? <Link href="/sign-in" className={styles.inlineLink}>Sign in to your workspace.</Link></p>
+        <p className={styles.note}>The free check ends with one useful edit. A free account can keep going from there. Already using CareerOS? <Link href="/sign-in" className={styles.inlineLink}>Sign in to your workspace.</Link></p>
       </div>
     </section>
   );
