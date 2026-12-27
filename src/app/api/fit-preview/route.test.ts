@@ -10,6 +10,7 @@ vi.mock("@/lib/fit-preview-run", () => ({
   assessFitPreview: vi.fn(),
 }));
 
+import { AiUnavailableError } from "@/lib/ai";
 import { assessFitPreview } from "@/lib/fit-preview-run";
 import { POST } from "./route";
 
@@ -56,6 +57,21 @@ describe("POST /api/fit-preview", () => {
     const response = await POST(request("203.0.113.11"));
     expect(response.status).toBe(500);
     expect(error).toHaveBeenCalledWith("Fit preview error:", "Error");
+    const logged = error.mock.calls.flat().map(String).join(" ");
+    expect(logged).not.toContain("UNIQUE_CV_MARKER");
+    error.mockRestore();
+  });
+
+  it("returns 503 when every AI provider is unavailable", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(assessFitPreview).mockRejectedValue(new AiUnavailableError(["groq BadRequestError 400", "tokenrouter NotFoundError 404"]));
+
+    const response = await POST(request("203.0.113.12"));
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({
+      error: "The instant preview is briefly unavailable — sign up free to run a full analysis.",
+    });
+    expect(error).toHaveBeenCalledWith("Fit preview error:", "AiUnavailableError");
     const logged = error.mock.calls.flat().map(String).join(" ");
     expect(logged).not.toContain("UNIQUE_CV_MARKER");
     error.mockRestore();
