@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getDbUser } from "@/lib/auth";
+import { deleteResumeFile } from "@/lib/storage";
 
 export async function POST(
   _request: NextRequest,
@@ -62,41 +63,49 @@ export async function DELETE(
     const { id } = await params;
 
     const resume = await prisma.resume.findFirst({
-      where: {
-        id,
-        userId: dbUser.id,
-      },
-      select: {
-        id: true,
-        isPrimary: true,
-      },
+      where: { id, userId: dbUser.id },
+      select: { id: true, fileUrl: true },
     });
 
     if (!resume) {
       return NextResponse.json({ error: "Resume not found" }, { status: 404 });
     }
 
-    await prisma.resume.delete({
-      where: { id: resume.id },
-    });
-
-    if (resume.isPrimary) {
-      const nextResume = await prisma.resume.findFirst({
-        where: { userId: dbUser.id },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      });
-
-      if (nextResume) {
-        await prisma.resume.update({
-          where: { id: nextResume.id },
-          data: { isPrimary: true },
-        });
+    if (resume.fileUrl) {
+      try {
+        await deleteResumeFile(resume.fileUrl);
+      } catch {
+        // Keep the metadata when storage cannot confirm deletion so the
+        // user can retry and an operator can still locate the object.
+        console.error("CV storage deletion did not complete");
+        return NextResponse.json(
+          { error: "The original file could not be deleted. Please try again." },
+          { status: 503 },
+        );
       }
     }
 
+    await prisma.$transaction(async (tx) => {
+      const deleted = await tx.resume.delete({
+        where: { id: resume.id, userId: dbUser.id, fileUrl: resume.fileUrl },
+        select: { isPrimary: true },
+      });
+
+      if (deleted.isPrimary) {
+        const next = await tx.resume.findFirst({
+          where: { userId: dbUser.id },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { id: true },
+        });
+        if (next) {
+          await tx.resume.update({ where: { id: next.id }, data: { isPrimary: true } });
+        }
+      }
+    });
+
     return NextResponse.json({ success: true });
-  } catch (error) {
-    console.error("Error deleting resume:", error);
-    return NextResponse.json({ error: "Failed to delete" }, { status: 500 });
+  } catch {
+    console.error("CV record deletion did not complete");
+    return NextResponse.json({ error: "Could not finish deleting the CV. Please try again." }, { status: 500 });
   }
 }
